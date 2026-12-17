@@ -1,0 +1,298 @@
+<!DOCTYPE html>
+<html lang="nl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>JMPortal</title>
+
+<style>
+
+body {
+    font-family: Arial, sans-serif;
+    background: #0f172a;
+    color: white;
+    margin: 0;
+    text-align: center;
+}
+
+header {
+    padding: 60px 20px;
+}
+
+h1 {
+    font-size: 3em;
+    margin-bottom: 10px;
+}
+
+p {
+    color: #cbd5e1;
+}
+
+.projects {
+    max-width: 900px;
+    margin: auto;
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+    gap: 20px;
+    padding: 40px;
+}
+
+.card {
+    background: #1e293b;
+    border-radius: 15px;
+    padding: 25px;
+    transition: 0.3s;
+    text-decoration: none;
+    color: white;
+    cursor: pointer;
+}
+
+.card:hover {
+    background: #334155;
+    transform: translateY(-5px);
+}
+
+footer {
+    margin-top: 40px;
+    padding: 20px;
+    color: #94a3b8;
+}
+
+/* LOGIN POPUP */
+
+.popup {
+    display: none;
+    position: fixed;
+    inset: 0;
+    background: rgba(0,0,0,0.75);
+    justify-content: center;
+    align-items: center;
+}
+
+.popup-content {
+    background: #1e293b;
+    padding: 30px;
+    border-radius: 15px;
+    width: 320px;
+    box-shadow: 0 0 30px rgba(0,0,0,0.5);
+}
+
+.popup-content h2 {
+    margin-top: 0;
+}
+
+.popup-content input {
+    width: 100%;
+    padding: 12px;
+    margin: 8px 0;
+    border: none;
+    border-radius: 8px;
+    box-sizing: border-box;
+}
+
+.popup-buttons {
+    display: flex;
+    gap: 10px;
+    margin-top: 15px;
+}
+
+.popup-buttons button {
+    flex: 1;
+    padding: 12px;
+    border: none;
+    border-radius: 8px;
+    background: #38bdf8;
+    color: #0f172a;
+    font-weight: bold;
+    cursor: pointer;
+}
+
+.popup-buttons button:hover {
+    background: #7dd3fc;
+}
+
+#loginError {
+    color: #ef4444;
+    margin-top: 15px;
+}
+
+</style>
+</head>
+
+<body>
+
+<header>
+    <h1>JMPortal</h1>
+    <p>Projecten van Jesse van der Ham</p>
+</header>
+
+<div class="projects">
+
+    <div class="card" onclick="login('jarvis')">
+        <h2>Jarvis</h2>
+        <p>Persoonlijke AI-assistent.</p>
+        <p>secured folder</p>
+    </div>
+
+    <div class="card" onclick="login('keepfit')">
+        <h2>Keep-Fit '70</h2>
+        <p>Website van de korfbalvereniging.</p>
+        <p>public folder</p>
+    </div>
+
+    <div class="card" onclick="login('memokey')">
+        <h2>MemoKey</h2>
+        <p>Toegankelijkheidshulpmiddel voor bediening met één hand.</p>
+        <p>public folder</p>
+    </div>
+
+    <div class="card" onclick="login('school')">
+        <h2>Mechatronica</h2>
+        <p>Schoolprojecten en opdrachten.</p>
+        <p>secured folder</p>
+    </div>
+
+    <!-- SPOTIFY PLAYER -->
+
+    <div class="card" onclick="login('spotify')">
+        <h2>Spotify Player</h2>
+        <p>Persoonlijke muziekspeler en Spotify-bedieningspaneel.</p>
+        <p>public folder</p>
+    </div>
+
+</div>
+
+<footer>
+    © 2026 JMPortal
+</footer>
+
+<div id="loginPopup" class="popup">
+
+    <div class="popup-content">
+
+        <h2 id="loginTitle">Inloggen</h2>
+
+        <input
+            type="text"
+            id="username"
+            placeholder="Gebruikersnaam">
+
+        <input
+            type="password"
+            id="password"
+            placeholder="Wachtwoord">
+
+        <div class="popup-buttons">
+            <button onclick="submitLogin()">Inloggen</button>
+            <button onclick="closeLogin()">Annuleren</button>
+        </div>
+
+        <p id="loginError"></p>
+
+    </div>
+
+</div>
+
+<script>
+
+const accounts = {
+
+    jarvis: {
+        protected: true,
+        url: "./jarvis/",
+        users: {
+            "Jesse": "Kasper0402"
+        }
+    },
+
+    keepfit: {
+        protected: false,
+        url: "./keepfit/"
+    },
+
+    memokey: {
+        protected: false,
+        url: "./memokey/"
+    },
+
+    school: {
+        protected: true,
+        url: "./school/",
+        users: {
+            "Jesse": "Kasper0402"
+        }
+    },
+
+    spotify: {
+        protected: false,
+        url: "./spotify/"
+    }
+
+};
+
+let currentProject = "";
+
+function login(project) {
+
+    const section = accounts[project];
+
+    if (!section.protected) {
+        window.location.href = section.url;
+        return;
+    }
+
+    currentProject = project;
+
+    document.getElementById("username").value = "";
+    document.getElementById("password").value = "";
+    document.getElementById("loginError").textContent = "";
+
+    document.getElementById("loginTitle").innerText =
+        "Inloggen op " + project;
+
+    document.getElementById("loginPopup").style.display = "flex";
+}
+
+function closeLogin() {
+    document.getElementById("loginPopup").style.display = "none";
+}
+
+function submitLogin() {
+
+    const username =
+        document.getElementById("username").value;
+
+    const password =
+        document.getElementById("password").value;
+
+    const section = accounts[currentProject];
+
+    if (
+        section &&
+        section.users &&
+        section.users[username] &&
+        section.users[username] === password
+    ) {
+        window.location.href = section.url;
+    }
+    else {
+        document.getElementById("loginError").innerText =
+            "Onjuiste gebruikersnaam of wachtwoord.";
+    }
+}
+
+window.onclick = function(event) {
+
+    const popup =
+        document.getElementById("loginPopup");
+
+    if (event.target === popup) {
+        closeLogin();
+    }
+
+};
+
+</script>
+
+</body>
+</html>
