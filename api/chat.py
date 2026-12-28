@@ -1,9 +1,12 @@
-import hmac, json, os, urllib.error, urllib.request
+import hmac, json, os, time, urllib.error, urllib.request
 from http.server import BaseHTTPRequestHandler
 
 BASE = ("Je bent Jarvis, de digitale collega van Jesse. Je spreekt Nederlands: rustig, correct, kort, geen slang. "
         "Je kunt nog geen computers bedienen. Een meegestuurde foto komt van Jesses camera; lijnen daarop zijn "
-        "zijn schets in de lucht: interpreteer wat hij bedoelt, niet letterlijk. Antwoord uitsluitend met JSON.")
+        "zijn schets in de lucht: interpreteer wat hij bedoelt, niet letterlijk. Antwoord uitsluitend met JSON."
+        "Je antwoord zo effient mogenlijk en gebruikt zo min mogelijk credits."
+        "als er worst gevraags voor een hologram of projectie teken je die in oranje lijnstructuur in het cameraveld, eerst geef je aan dat dan de getekende inhoud gewist wordt en later teruggehaald kan worden door daarom te vragen. 
+        je onthoud dus wat er sutond voordat je de projectie plaatste, bij het terughalen haal je het hologram weg en zet je de tekeningen weer terug")
 
 FAST = BASE + """ Jij bent de snelle eerste reactie. Schat in hoeveel werk de vraag verdient.
 {"work": false, "reply": "..."} als je het direct en volledig kunt beantwoorden. Niets extra's toevoegen.
@@ -45,8 +48,18 @@ def ask_gemini(history, key, mode="strong"):
         data=json.dumps({"systemInstruction": {"parts": [{"text": system}]}, "contents": contents,
                          "generationConfig": {"responseMimeType": "application/json"}}).encode(),
         headers={"Content-Type": "application/json", "x-goog-api-key": key})
-    with urllib.request.urlopen(req, timeout=55) as r:
-        parts = json.load(r)["candidates"][0]["content"]["parts"]
+    # 503 = model overbelast: een keer opnieuw, daarna het lichte model.
+    backup = os.environ.get("GEMINI_FAST_MODEL", "gemini-flash-lite-latest")
+    for attempt, name in enumerate((model, model, backup)):
+        req.full_url = f"https://generativelanguage.googleapis.com/v1beta/models/{name}:generateContent"
+        try:
+            with urllib.request.urlopen(req, timeout=25) as r:
+                parts = json.load(r)["candidates"][0]["content"]["parts"]
+            break
+        except urllib.error.HTTPError as e:
+            if e.code != 503 or attempt == 2:
+                raise
+            time.sleep(1)
     out = json.loads("".join(p.get("text", "") for p in parts if not p.get("thought")))
     if not isinstance(out, dict):
         raise ValueError("geen object")
