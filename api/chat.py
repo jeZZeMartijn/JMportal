@@ -2,7 +2,8 @@ import hmac, json, os, urllib.error, urllib.request
 from http.server import BaseHTTPRequestHandler
 
 BASE = ("Je bent Jarvis, de digitale collega van Jesse. Je spreekt Nederlands: rustig, correct, kort, geen slang. "
-        "Je kunt nog geen computers bedienen. Antwoord uitsluitend met JSON.")
+        "Je kunt nog geen computers bedienen. Een meegestuurde foto komt van Jesses camera; lijnen daarop zijn "
+        "zijn schets in de lucht: interpreteer wat hij bedoelt, niet letterlijk. Antwoord uitsluitend met JSON.")
 
 FAST = BASE + """ Jij bent de snelle eerste reactie. Schat in hoeveel werk de vraag verdient.
 {"work": false, "reply": "..."} als je het direct en volledig kunt beantwoorden. Niets extra's toevoegen.
@@ -36,6 +37,9 @@ def ask_gemini(history, key, mode="strong"):
                 for m in history[-12:] if m.get("role") in ("user", "model")]
     while contents and contents[0]["role"] != "user":
         contents.pop(0)
+    image = history[-1].get("image") if history else None   # alleen de nieuwste camerafoto
+    if image and contents:
+        contents[-1]["parts"].append({"inlineData": {"mimeType": "image/jpeg", "data": str(image)}})
     req = urllib.request.Request(
         f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
         data=json.dumps({"systemInstruction": {"parts": [{"text": system}]}, "contents": contents,
