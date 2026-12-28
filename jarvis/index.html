@@ -6,31 +6,63 @@
 <title>Jarvis</title>
 <style>
   *{box-sizing:border-box}
-  body{margin:0;height:100dvh;display:flex;flex-direction:column;background:#0b0705 radial-gradient(#1c0f05,#070403);color:#ffd2a6;font-family:system-ui,sans-serif}
+  body{margin:0;height:100dvh;display:flex;flex-direction:column;background:#030a12 radial-gradient(#082038,#02060c);color:#cdefff;font-family:system-ui,sans-serif}
   main{flex:1;min-height:0;display:flex;flex-wrap:wrap;overflow-y:auto}
-  #core{flex:1 1 320px;display:flex;flex-direction:column;align-items:center;min-height:0;padding:8px 16px}
+  #core{flex:1 1 320px;position:relative;z-index:1;display:flex;flex-direction:column;align-items:center;min-height:0;padding:8px 16px}
   canvas#orb{width:min(280px,60vw,34vh);aspect-ratio:1;cursor:pointer;flex:none}
-  #status{color:#ff8c1a;letter-spacing:.2em;text-transform:uppercase;font-size:12px;text-align:center}
+  #status{color:#38c6ff;letter-spacing:.2em;text-transform:uppercase;font-size:12px;text-align:center}
   #log{flex:1;overflow-y:auto;width:100%;max-width:640px}
   .me{opacity:.55;text-align:right}
   #ask{display:flex;flex-wrap:wrap;gap:8px;justify-content:center}
-  #stage{flex:2 1 360px;display:none;flex-direction:column;min-height:45vh;border:1px solid #ff7a0055;margin:8px;border-radius:12px;overflow:hidden}
+  #stage{flex:2 1 360px;display:none;flex-direction:column;min-height:45vh;border:1px solid #1ea7ff55;margin:8px;border-radius:12px;overflow:hidden}
   #view{flex:1 1 240px;min-height:0;overflow:hidden}
   #view canvas{display:block}
   pre:empty{display:none}
-  #view img{width:100%;height:100%;object-fit:contain;background:#fff5ea}
+  #view img{width:100%;height:100%;object-fit:contain;background:#eef9ff}
   pre{white-space:pre-wrap;margin:0;padding:12px;overflow:auto;max-height:40vh}
   form{display:flex;gap:8px;padding:10px}
-  input,button{background:#1a0e06;color:#ffd2a6;border:1px solid #ff7a00;border-radius:8px;padding:11px;font:inherit}
+  select{max-width:100%;margin-top:6px}
+  input,button,select{background:#06182a;color:#cdefff;border:1px solid #1ea7ff;border-radius:8px;padding:11px;font:inherit}
   input{flex:1;min-width:0}
+  body::before{content:"";position:fixed;inset:0;pointer-events:none;background-image:linear-gradient(#1ea7ff12 1px,transparent 1px),linear-gradient(90deg,#1ea7ff12 1px,transparent 1px);background-size:40px 40px}
+  header{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:8px 10px;border-bottom:1px solid #1ea7ff44;position:relative}
+  header b{letter-spacing:.5em;color:#38c6ff;margin-right:auto}
+  header button{padding:6px 12px;font-size:13px}
+  button[aria-pressed=true]{background:#0b6fb8;color:#fff}
+  .hud{width:190px;padding:10px;font:11px/1.9 ui-monospace,monospace;letter-spacing:.1em;color:#7fd4ff;text-transform:uppercase}
+  .box{border:1px solid #1ea7ff55;border-left:3px solid #38c6ff;padding:8px 10px;margin-bottom:10px;background:#06182a99}
+  .box big{display:block;font-size:24px;color:#cdefff}
+  .bar{height:4px;background:#1ea7ff22;margin:2px 0 6px}
+  .bar i{display:block;height:100%;width:0;background:#38c6ff}
+  @media(max-width:900px){.hud{display:none}}
+  #cam{flex:2 1 420px;display:none;flex-direction:column;margin:8px;border:1px solid #1ea7ff88;border-radius:12px;overflow:hidden;position:relative;min-height:45vh}
+  #screen{flex:1;min-height:0;width:100%;object-fit:contain;background:#01060c;touch-action:none;cursor:crosshair}
+  #cam nav{display:flex;gap:6px;padding:6px;flex-wrap:wrap}
+  #camstatus{font-size:12px;color:#7fd4ff;padding:0 8px 6px}
 </style>
 <script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"}}</script>
 </head>
 <body>
+<header><b>JARVIS</b>
+  <button type="button" id="sound" aria-pressed="true">Geluid aan</button>
+  <button type="button" id="talk" aria-pressed="false">Gespreksmodus</button>
+  <button type="button" id="camera" aria-pressed="false">Camera</button>
+</header>
 <main>
+  <aside class="hud">
+    <div class="box">Lokale tijd<big id="clock">--:--</big><span id="date"></span></div>
+    <div class="box">Microfoon<div class="bar"><i id="mbar"></i></div>Antwoordtijd<big id="latency">–</big></div>
+    <div class="box">Aanvragen<big id="count">0</big>Verbinding<br><span id="online">–</span></div>
+  </aside>
+  <section id="cam">
+    <canvas id="screen" width="640" height="480" aria-label="Camerabeeld en tekenvel"></canvas>
+    <nav><button type="button" id="show">Kijk, dit wil ik</button><button type="button" id="clear">Wissen</button><button type="button" id="real" aria-pressed="false">Echt beeld</button></nav>
+    <div id="camstatus"></div>
+  </section>
   <section id="core">
     <canvas id="orb" width="600" height="600" role="button" tabindex="0" aria-label="Praat met Jarvis"></canvas>
     <div id="status" aria-live="polite">Tik om te spreken</div>
+    <select id="voice" aria-label="Stem" hidden></select>
     <div id="log"></div>
     <div id="ask"></div>
   </section>
@@ -46,9 +78,10 @@ function draw(t) {
   t /= 1000;
   level *= .9;
   if (mode === 'listen') level = Math.max(level, micLevel());
+  if (mode === 'speak') level = Math.max(level, .25 + .2 * Math.sin(t * 11) * Math.sin(t * 3.7));
   const think = mode === 'think';
   g.clearRect(0, 0, 600, 600); g.save(); g.translate(300, 300);
-  g.strokeStyle = g.fillStyle = '#ff8c1a'; g.shadowColor = '#ff7a00'; g.shadowBlur = 18;
+  g.strokeStyle = g.fillStyle = '#38c6ff'; g.shadowColor = '#1ea7ff'; g.shadowBlur = 18;
   for (let i = 0; i < 4; i++) {
     const r = 90 + i * 45 + level * 18 * i, a = t * (think ? 2.4 : .25) * (i % 2 ? -1 : 1) + i;
     g.lineWidth = i === 1 ? 10 : 3;
@@ -62,6 +95,15 @@ function draw(t) {
     g.lineWidth = 3; g.beginPath();
     g.moveTo(Math.cos(a) * 55, Math.sin(a) * 55); g.lineTo(Math.cos(a) * (55 + h / 2), Math.sin(a) * (55 + h / 2)); g.stroke();
   }
+  g.shadowBlur = 0;
+  for (let i = 0; i < 120; i++) {
+    const a = i / 120 * 6.283 + t * .06, big = i % 10 === 0;
+    g.lineWidth = big ? 3 : 1; g.beginPath();
+    g.moveTo(Math.cos(a) * 272, Math.sin(a) * 272); g.lineTo(Math.cos(a) * (big ? 292 : 282), Math.sin(a) * (big ? 292 : 282)); g.stroke();
+  }
+  g.lineWidth = 1; g.setLineDash([4, 9]);
+  for (const r of [70, 115, 250]) { g.beginPath(); g.arc(0, 0, r, -t * .2, -t * .2 + 6.283); g.stroke(); }
+  g.setLineDash([]); g.shadowBlur = 18;
   g.beginPath(); g.arc(0, 0, 30 + level * 22 + Math.sin(t * 2) * 3, 0, 6.283); g.fill(); g.restore();
   requestAnimationFrame(draw);
 }
@@ -71,7 +113,7 @@ requestAnimationFrame(draw);
 <script type="module">
 const $ = id => document.getElementById(id);
 const history = [];
-let password = '', busy = false, pending = null;
+let password = '', busy = false, pending = null, sound = true, talking = false, calls = 0;
 
 function state(m, label) { mode = m; $('status').textContent = label; }
 const idle = () => state('idle', 'Tik om te spreken');
@@ -79,18 +121,32 @@ function add(cls, text) {
   const p = document.createElement('p'); p.className = cls; p.textContent = text;
   $('log').append(p); p.scrollIntoView();
 }
+// Beste Nederlandse stem eerst: 'Natural' (Edge) klinkt het menselijkst.
+const rank = v => (/natural/i.test(v.name) ? 4 : /google|enhanced|premium/i.test(v.name) ? 2 : 0) + (v.lang.replace('_', '-') === 'nl-NL' ? 1 : 0);
+const voices = () => speechSynthesis.getVoices().filter(v => v.lang.toLowerCase().startsWith('nl')).sort((a, b) => rank(b) - rank(a));
+function fillVoices() {
+  let saved = ''; try { saved = localStorage.getItem('stem') || ''; } catch {}
+  const list = voices();
+  $('voice').replaceChildren(...list.map(v => new Option(v.name, v.name, false, v.name === saved)));
+  $('voice').hidden = list.length < 2;
+}
+speechSynthesis.onvoiceschanged = fillVoices; fillVoices();
+$('voice').onchange = () => { try { localStorage.setItem('stem', $('voice').value); } catch {} speak('Zo klink ik nu, Jesse.'); };
 function speak(text) {
-  if (!text) return idle();
-  speechSynthesis.cancel();
-  const u = new SpeechSynthesisUtterance(text); u.lang = 'nl-NL';
+  if (!text || !sound) { if (!busy) idle(); return; }   // niet afbreken: zinnen komen in de wachtrij
+  const u = new SpeechSynthesisUtterance(text); u.lang = 'nl-NL'; u.rate = 1.1;
+  const voice = voices().find(v => v.name === $('voice').value) || voices()[0];
+  if (voice) u.voice = voice;
   u.onstart = () => state('speak', 'Jarvis spreekt');
   u.onboundary = () => { level = .5 + Math.random() * .5; };
   u.onend = u.onerror = () => busy ? state('think', 'Ik werk eraan') : idle();
   speechSynthesis.speak(u);
 }
 async function call(kind, hist) {
+  const started = performance.now(); $('count').textContent = ++calls;
   const r = await fetch('/api/chat', {method: 'POST', body: JSON.stringify({password, mode: kind, history: hist})});
   const d = await r.json().catch(() => ({error: 'Geen geldig antwoord van de server.'}));
+  $('latency').textContent = ((performance.now() - started) / 1000).toFixed(1) + ' s';
   if (r.status === 401) password = '';
   if (!r.ok) throw new Error(d.error);
   return d;
@@ -110,7 +166,7 @@ function ask(q) {
   return {promise, close: () => { box.replaceChildren(); pending = null; done(null); }};
 }
 
-async function send(text) {
+async function send(text, image) {
   text = text.trim();
   if (!text) return;
   if (pending) {
@@ -118,13 +174,18 @@ async function send(text) {
     return pending.choose(hit || {label: text});
   }
   if (busy) return;
+  speechSynthesis.cancel();
   password = password || prompt('Wachtwoord') || '';
   busy = true; add('me', text); state('think', 'Even denken');
   const before = history.length;
-  history.push({role: 'user', text});
+  if (!image && /^(jarvis[, ]+)?kijk\b/i.test(text)) {
+    if (cam.on) image = cam.snapshot();
+    else await cam.start();
+  }
+  history.push({role: 'user', text, image});
   try {
-    const first = await call('fast', history);
-    add('jarvis', first.reply); speak(first.reply);
+    const first = image ? {work: true, reply: 'Ik kijk even mee.'} : await call('fast', history);
+    add('jarvis', first.reply); if (!first.work || !first.question?.options) speak(first.reply);
     if (!first.work) {
       history.push({role: 'model', text: first.reply});
     } else {
@@ -158,6 +219,7 @@ async function send(text) {
     history.length = before; $('ask').replaceChildren(); pending = null;
     add('jarvis', e.message);
   }
+  history.forEach(m => delete m.image);
   busy = false;
   if (!speechSynthesis.speaking) idle();
 }
@@ -241,14 +303,14 @@ async function import3d() {
       const main = colors && p.main;
       if (main) paint(geo, colors);
       const mesh = new THREE.Mesh(geo, new THREE.MeshStandardMaterial(
-        {color: main ? '#ffffff' : p.color || '#ff8c1a', vertexColors: !!main, roughness: .55, side: THREE.DoubleSide}));
+        {color: main ? '#ffffff' : p.color || '#38c6ff', vertexColors: !!main, roughness: .55, side: THREE.DoubleSide}));
       mesh.position.set(...(p.position || [0, 0, 0]));
       mesh.rotation.set(...(p.rotation || [0, 0, 0]).map(THREE.MathUtils.degToRad));
       group.add(mesh);
     }
     const box = new THREE.Box3().setFromObject(group), size = box.getSize(new THREE.Vector3()).length() || 100;
     group.position.sub(box.getCenter(new THREE.Vector3()));
-    scene.add(group, new THREE.HemisphereLight('#ffffff', '#442200', 2), new THREE.GridHelper(size * 1.5, 20, '#663300', '#331a00'));
+    scene.add(group, new THREE.HemisphereLight('#ffffff', '#002244', 2), new THREE.GridHelper(size * 1.5, 20, '#0b4a73', '#06263d'));
     scene.children.at(-1).position.y = group.position.y + box.min.y;
     const light = new THREE.DirectionalLight('#ffffff', 2); light.position.set(1, 2, 1); scene.add(light);
     const camera = new THREE.PerspectiveCamera(40, view.clientWidth / view.clientHeight, size / 100, size * 20);
@@ -283,14 +345,162 @@ async function meter() {
   } catch { return () => {}; }
 }
 let listening = false;
-orb.onclick = async () => {
+async function listen() {
   if (listening || (busy && !pending)) return;
   if (!SR) return state('idle', 'Spraak werkt niet in deze browser');
   listening = true; speechSynthesis.cancel();
   const stopMeter = await meter(), rec = new SR(); rec.lang = 'nl-NL';
-  rec.onresult = e => send(e.results[0][0].transcript);
+  rec.onresult = e => {
+    const said = e.results[0][0].transcript;
+    if (/^stop( gesprek)?\.?$/i.test(said)) return setTalk(false);
+    send(said);
+  };
+  rec.onerror = e => { if (['not-allowed', 'audio-capture', 'network'].includes(e.error)) setTalk(false); };
   rec.onend = () => { listening = false; stopMeter(); if (mode === 'listen') idle(); };
   state('listen', 'Ik luister'); rec.start();
+}
+orb.onclick = listen;
+function setTalk(on) {
+  talking = on; $('talk').setAttribute('aria-pressed', on);
+  if (on) listen();
+}
+$('talk').onclick = () => setTalk(!talking);
+// In gespreksmodus weer luisteren zodra Jarvis uitgesproken is.
+setInterval(() => { if (talking && !speechSynthesis.speaking) listen(); }, 700);
+$('sound').onclick = () => {
+  sound = !sound; $('sound').setAttribute('aria-pressed', sound); $('sound').textContent = sound ? 'Geluid aan' : 'Geluid uit';
+  if (!sound) { speechSynthesis.cancel(); if (!busy) idle(); }
+};
+setInterval(() => {
+  const now = new Date();
+  $('clock').textContent = now.toLocaleTimeString('nl-NL', {hour: '2-digit', minute: '2-digit'});
+  $('date').textContent = now.toLocaleDateString('nl-NL', {weekday: 'short', day: 'numeric', month: 'short'});
+  $('online').textContent = navigator.onLine ? 'online' : 'offline';
+  $('mbar').style.width = (listening ? micLevel() * 100 : 0) + '%';
+}, 250);
+
+// Camera: draadfiguur in plaats van je echte beeld, tekenen door duim en wijsvinger samen te knijpen.
+const cam = (() => {
+  const screen = $('screen'), c = screen.getContext('2d'), video = document.createElement('video');
+  video.muted = true; video.playsInline = true;
+  let stream, hands, pose, strokes = [], drawing = false, real = false, W = 640, H = 480, lastTime = -1, hand, body;
+  const say = t => $('camstatus').textContent = t;
+  const api = {on: false};
+  async function trackers() {
+    try {
+      const base = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14';
+      const v = await import(base + '/vision_bundle.mjs');
+      const files = await v.FilesetResolver.forVisionTasks(base + '/wasm');
+      const models = 'https://storage.googleapis.com/mediapipe-models/';
+      hands = await v.HandLandmarker.createFromOptions(files, {runningMode: 'VIDEO', numHands: 1,
+        baseOptions: {modelAssetPath: models + 'hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task'}});
+      pose = await v.PoseLandmarker.createFromOptions(files, {runningMode: 'VIDEO',
+        baseOptions: {modelAssetPath: models + 'pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task'}});
+      say('Knijp duim en wijsvinger samen om te tekenen. Met de muis kan ook.');
+    } catch { say('Volgen laden mislukt. Teken met muis of vinger.'); real = true; }
+  }
+  const P = p => [(1 - p.x) * W, p.y * H];   // gespiegeld, zoals een spiegel
+  function line(points, width, colour) {
+    c.strokeStyle = colour; c.lineWidth = width; c.lineCap = c.lineJoin = 'round'; c.beginPath();
+    points.forEach(([x, y], i) => i ? c.lineTo(x, y) : c.moveTo(x, y)); c.stroke();
+  }
+  const mirror = () => { c.save(); c.translate(W, 0); c.scale(-1, 1); c.drawImage(video, 0, 0, W, H); c.restore(); };
+  function figure(lm) {
+    const at = i => P(lm[i]), seen = i => (lm[i].visibility ?? 1) > .5, mid = (a, b) => [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+    c.shadowColor = '#1ea7ff'; c.shadowBlur = 12;
+    const limb = (a, b) => {   // ledemaat als taps draadmodel met ringen
+      if (!seen(a) || !seen(b)) return;
+      const p = at(a), q = at(b), dx = q[0] - p[0], dy = q[1] - p[1], len = Math.hypot(dx, dy) || 1;
+      const nx = -dy / len, ny = dx / len, w = Math.min(28, len * .18);
+      for (const side of [-1, -.4, .4, 1]) line([[p[0] + nx * w * side, p[1] + ny * w * side], [q[0] + nx * w * .6 * side, q[1] + ny * w * .6 * side]], 1, '#38c6ff');
+      for (let f = 0; f <= 1; f += .25) { const x = p[0] + dx * f, y = p[1] + dy * f, r = w * (1 - .4 * f); line([[x + nx * r, y + ny * r], [x - nx * r, y - ny * r]], 1, '#38c6ff88'); }
+      c.beginPath(); c.arc(...q, 5, 0, 6.283); c.stroke();
+    };
+    [[11, 13], [13, 15], [12, 14], [14, 16], [23, 25], [25, 27], [24, 26], [26, 28]].forEach(([a, b]) => limb(a, b));
+    if (seen(11) && seen(12)) {
+      const l = at(11), r = at(12), width = Math.hypot(l[0] - r[0], l[1] - r[1]);
+      const hl = seen(23) ? at(23) : [l[0], l[1] + width * 1.3], hr = seen(24) ? at(24) : [r[0], r[1] + width * 1.3];
+      for (let f = 0; f <= 1.001; f += .2) {
+        line([[l[0] + (hl[0] - l[0]) * f, l[1] + (hl[1] - l[1]) * f], [r[0] + (hr[0] - r[0]) * f, r[1] + (hr[1] - r[1]) * f]], 1, '#38c6ff');
+        line([mix(l, r, f), mix(hl, hr, .25 + f * .5)], 1, '#38c6ff');
+      }
+      const core = mix(mid(l, r), mid(hl, hr), .25);
+      c.beginPath(); c.arc(...core, width * .07, 0, 6.283); c.fillStyle = '#cdefff'; c.fill();
+      const head = at(0), rad = width * .28;
+      for (const k of [1, .65, .3]) { c.beginPath(); c.ellipse(head[0], head[1], rad * k, rad * 1.3, 0, 0, 6.283); c.strokeStyle = '#38c6ff'; c.stroke(); }
+      for (const y of [-.6, 0, .6]) line([[head[0] - rad, head[1] + y * rad], [head[0] + rad, head[1] + y * rad]], 1, '#38c6ff88');
+      line([head, mid(l, r)], 2, '#38c6ff');
+    }
+    c.shadowBlur = 0;
+  }
+  const mix = (a, b, f) => [a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f];
+  function pinch(point) {
+    if (!point) { drawing = false; return; }
+    if (!drawing) { strokes.push([]); drawing = true; }
+    strokes.at(-1).push(point);
+  }
+  function frame() {
+    if (!api.on) return;
+    requestAnimationFrame(frame);
+    if (video.readyState < 2) return;
+    if (video.currentTime !== lastTime) {
+      lastTime = video.currentTime;
+      const now = performance.now();
+      if (hands) {
+        hand = hands.detectForVideo(video, now).landmarks[0];
+        body = pose?.detectForVideo(video, now).landmarks[0];
+        if (hand) {
+          const d = (a, b) => Math.hypot((hand[a].x - hand[b].x) * W, (hand[a].y - hand[b].y) * H);
+          const closed = d(4, 8) < d(0, 9) * (drawing ? .45 : .3);
+          pinch(closed ? P({x: (hand[4].x + hand[8].x) / 2, y: (hand[4].y + hand[8].y) / 2}) : null);
+        } else if (!mouse) pinch(null);
+      }
+    }
+    c.fillStyle = '#01060c'; c.fillRect(0, 0, W, H);
+    if (real) mirror();
+    else { c.globalAlpha = .12; mirror(); c.globalAlpha = 1; if (body) figure(body); }
+    for (const s of strokes) line(s, 5, '#ffffff');
+    if (hand) { c.fillStyle = drawing ? '#fff' : '#38c6ff'; for (const i of [4, 8]) { c.beginPath(); c.arc(...P(hand[i]), 6, 0, 6.283); c.fill(); } }
+  }
+  // Muis of vinger.
+  let mouse = false;
+  const where = e => {   // houdt rekening met de randen van object-fit: contain
+    const r = screen.getBoundingClientRect(), k = Math.min(r.width / W, r.height / H);
+    return [(e.clientX - r.left - (r.width - W * k) / 2) / k, (e.clientY - r.top - (r.height - H * k) / 2) / k];
+  };
+  screen.onpointerdown = e => { mouse = true; screen.setPointerCapture(e.pointerId); drawing = false; pinch(where(e)); };
+  screen.onpointermove = e => { if (mouse) pinch(where(e)); };
+  screen.onpointerup = screen.onpointercancel = () => { mouse = false; drawing = false; };
+  api.start = async () => {
+    if (api.on) return;
+    try { stream = await navigator.mediaDevices.getUserMedia({video: {width: 640, height: 480}}); }
+    catch { add('jarvis', 'Ik krijg geen toegang tot de camera.'); return; }
+    video.srcObject = stream; await video.play();
+    W = screen.width = video.videoWidth || 640; H = screen.height = video.videoHeight || 480;
+    api.on = true; $('cam').style.display = 'flex'; $('camera').setAttribute('aria-pressed', true);
+    say('Camera aan. Volgen laden…'); frame();
+    if (hands) say('Camera aan.'); else trackers();
+  };
+  api.stop = () => {
+    api.on = false; stream?.getTracks().forEach(t => t.stop()); strokes = []; hand = body = null;
+    $('cam').style.display = 'none'; $('camera').setAttribute('aria-pressed', false);
+  };
+  // Foto met je schets erop; alleen verstuurd als jij erom vraagt.
+  api.snapshot = () => {
+    if (video.readyState < 2) return;
+    mirror(); for (const s of strokes) line(s, 5, '#ffffff');
+    return screen.toDataURL('image/jpeg', .7).split(',')[1];
+  };
+  $('clear').onclick = () => { strokes = []; drawing = false; };
+  $('real').onclick = () => { real = !real; $('real').setAttribute('aria-pressed', real); };
+  return api;
+})();
+$('camera').onclick = () => cam.on ? cam.stop() : cam.start();
+$('show').onclick = () => {
+  if (busy) return;
+  const image = cam.snapshot();
+  if (image) send($('text').value || 'Kijk, dit wil ik.', image);
+  $('text').value = '';
 };
 orb.onkeydown = e => { if (e.key === 'Enter') orb.click(); };
 $('form').onsubmit = e => {
