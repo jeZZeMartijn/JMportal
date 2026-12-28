@@ -41,6 +41,11 @@
   #camstatus{font-size:12px;color:#7fd4ff;padding:0 8px 6px}
   #sleep{position:fixed;inset:0;z-index:10;display:none;background:#01050af2;border:0;border-radius:0;color:#38c6ff;letter-spacing:.4em;text-transform:uppercase;cursor:pointer}
   details{font-size:12px;color:#7fd4ff;padding:0 8px 6px;max-height:30%;overflow:auto;flex:none}
+  #cam:not(.big){position:fixed;left:10px;bottom:72px;width:min(320px,44vw);min-height:0;margin:0;z-index:5;background:#030a12;box-shadow:0 0 24px #1ea7ff55}
+  #cam:not(.big) #screen{flex:none;height:auto;aspect-ratio:16/9}
+  #cam:not(.big) nav>:not(#size),#cam:not(.big) details,#cam:not(.big) #camstatus{display:none}
+  #cam:not(.big) nav{position:absolute;right:0;top:0}
+  #cam:not(.big) nav button{padding:3px 8px;font-size:11px}
 </style>
 <script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"}}</script>
 </head>
@@ -60,16 +65,15 @@
   </aside>
   <section id="cam">
     <canvas id="screen" width="640" height="480" aria-label="Camerabeeld en tekenvel"></canvas>
-    <nav><button type="button" id="show">Kijk, dit wil ik</button><button type="button" id="clear">Wissen</button><button type="button" id="undo">Ongedaan</button><button type="button" id="real" aria-pressed="false">Echt beeld</button><select id="device" aria-label="Camera kiezen"></select></nav>
+    <nav><button type="button" id="size">Groot</button><button type="button" id="show">Kijk, dit wil ik</button><button type="button" id="clear">Wissen</button><button type="button" id="undo">Ongedaan</button><button type="button" id="auto" aria-pressed="true">Auto-vorm</button><button type="button" id="real" aria-pressed="false">Echt beeld</button><select id="device" aria-label="Camera kiezen"></select></nav>
     <div id="camstatus"></div>
     <details><summary>Gebaren en commando's</summary><ul>
-      <li><b>Vrij tekenen:</b> één hand in beeld, duim en wijsvinger samen en bewegen.</li>
-      <li><b>Punt vastzetten:</b> twee handen in beeld, knijp met één hand en houd vast. Klikt vast op een bestaand punt.</li>
-      <li><b>Rechte lijn:</b> breng de wijsvinger van je andere hand naar dat punt en sleep weg. Knijp met die hand, of laat de eerste los.</li>
-      <li><b>Annuleren:</b> sleep terug naar het punt en laat los.</li>
-      <li><b>Alles wissen:</b> open hand (5 vingers) in V-bewegingen over het scherm, als een raam zemen.</li>
-      <li><b>Zeg of typ:</b> "wis" of "ongedaan".</li>
-      <li><b>Automatisch:</b> bijna horizontale en verticale lijnen worden recht.</li>
+      <li><b>Punt zetten:</b> duim, wijs- en middelvinger (3) kort samen.</li>
+      <li><b>Rechte lijn:</b> 3 vingers samen op een punt, slepen, loslaten.</li>
+      <li><b>Vrij tekenen:</b> duim en wijsvinger (2) samen. Start op een punt en de lijn begint daar.</li>
+      <li><b>Auto-vorm:</b> een gesloten rondje, vierkant of driehoek wordt strak.</li>
+      <li><b>Alles wissen:</b> open hand twee keer heen en weer, als een raam zemen.</li>
+      <li><b>Zeg of typ:</b> "cirkel", "vierkant", "rechthoek", "driehoek", "wis", "ongedaan", "groot", "klein".</li>
     </ul></details>
   </section>
   <section id="core">
@@ -200,6 +204,9 @@ async function send(text, image) {
   const command = text.toLowerCase().replace(/^jarvis[, ]+/, '').replace(/[.!]$/, '');
   if (!image && /^(wis|wissen|wis alles|wis (de )?tekening)$/.test(command)) { add('me', text); return cam.clear(); }
   if (!image && /^(ongedaan( maken)?|stap terug)$/.test(command)) { add('me', text); return cam.undo(); }
+  if (!image && cam.on && /^(groot|klein)$/.test(command)) { add('me', text); return cam.size(command === 'groot'); }
+  const figureName = cam.on && !image && command.match(/^(?:teken )?(?:een )?(cirkel|vierkant|rechthoek|driehoek)$/);
+  if (figureName) { add('me', text); return cam.shape(figureName[1]); }
   if (pending) {
     const hit = pending.options.find(o => text.toLowerCase().includes(o.label.toLowerCase()));
     return pending.choose(hit || {label: text});
@@ -417,7 +424,7 @@ const cam = (() => {
   const BONES = [[0,1,2,3,4],[0,5,6,7,8],[9,10,11,12],[13,14,15,16],[0,17,18,19,20],[5,9,13,17]];
   const TIPS = [4, 8, 12, 16, 20];
   const dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
-  const R = () => W * .035;   // trefzone van een punt
+  const R = () => W * .04;   // trefzone van een punt
 
   async function trackers() {
     try {
@@ -451,27 +458,33 @@ const cam = (() => {
     const next = found.map(lm => {
       const raw = lm.map(p => [(1 - p.x) * W, p.y * H]);   // gespiegeld
       let h = free.sort((a, b) => dist(a.pts[0], raw[0]) - dist(b.pts[0], raw[0]))[0];
-      if (h && dist(h.pts[0], raw[0]) < W * .25) free.splice(free.indexOf(h), 1);
+      if (h && dist(h.pts[0], raw[0]) < W * .45) free.splice(free.indexOf(h), 1);
       else h = {id: ++count, f: raw.map(() => [{}, {}]), pinch: false, path: []};
       const dt = Math.min(.1, Math.max(.001, (now - (h.t || now - 33)) / 1000));
       h.pts = raw.map((p, i) => [smooth(h.f[i][0], p[0], dt), smooth(h.f[i][1], p[1], dt)]);
       h.t = now;
       const P = h.pts, size = dist(P[0], P[9]);
-      h.pinch = dist(P[4], P[8]) < size * (h.pinch ? .45 : .28);
+      const near = (i, was) => dist(P[4], P[i]) < size * (was ? .5 : .32);
+      const two = near(8, h.raw > 1), three = two && near(12, h.raw === 3);
+      h.raw = three ? 3 : two ? 2 : 0;
+      h.pinch = two;
       h.mid = [(P[4][0] + P[8][0]) / 2, (P[4][1] + P[8][1]) / 2];
-      h.open = [8, 12, 16, 20].every(i => dist(P[i], P[0]) > dist(P[i - 2], P[0]) * 1.15) && dist(P[4], P[17]) > size;
+      h.open = !two && [8, 12, 16, 20].filter(i => dist(P[i], P[0]) > dist(P[i - 2], P[0]) * 1.1).length >= 3 && dist(P[4], P[8]) > size * .5;
       return h;
     });
     seen = next.concat(free);
     return next;
   }
 
-  const remember = () => { past.push(strokes.map(s => s.slice())); if (past.length > 40) past.shift(); };
-  api.clear = () => { if (strokes.length) remember(); strokes = []; reset(); };
+  const remember = () => { past.push(strokes.slice()); if (past.length > 40) past.shift(); };
+  let pens = new Map(), flash = 0, wipeCount = 0, auto = true;
+  function reset() { pens = new Map(); }
+  api.clear = () => { if (strokes.length) { remember(); flash = performance.now(); } strokes = []; reset(); };
   api.undo = () => { if (past.length) strokes = past.pop(); reset(); };
 
-  // Vastklikken op een bestaand punt, en bijna rechte lijnen precies recht maken.
-  const snap = p => strokes.flatMap(s => s.line ? s : []).find(q => dist(p, q) < R()) || p;
+  // Vastklikken op hoekpunten en uiteinden.
+  const points = skip => strokes.filter(s => s !== skip).flatMap(s => s.line ? s : s.shape ? [] : [s[0], s.at(-1)]);
+  const snap = (p, skip) => points(skip).find(q => dist(p, q) < R()) || p;
   function straight(a, p) {
     const hit = snap(p);
     if (hit !== p) return hit;
@@ -481,59 +494,105 @@ const cam = (() => {
     return p;
   }
 
-  let free = null, anchor = null, rubber = null, owner = 0, armed = false, block = false, lastTwo = 0;
-  function reset() { free = anchor = rubber = null; armed = false; block = true; }
-  function commit() {
-    if (rubber && dist(...rubber) > R()) { remember(); strokes.push(Object.assign(rubber, {line: true})); }
-    rubber = null; armed = false;
+  // Automatische vormen.
+  const poly = (pts, extra) => Object.assign(pts, {line: true, ...extra});
+  function shape(kind, [x, y], rx, ry = rx) {
+    if (kind === 'cirkel') return Object.assign(Array.from({length: 65}, (_, i) => [x + rx * Math.cos(i / 64 * 6.283), y + ry * Math.sin(i / 64 * 6.283)]), {shape: true});
+    const corners = kind === 'driehoek' ? [[x, y - ry], [x + rx, y + ry], [x - rx, y + ry]] : [[x - rx, y - ry], [x + rx, y - ry], [x + rx, y + ry], [x - rx, y + ry]];
+    return poly([...corners, corners[0]]);
+  }
+  function corners(pts, eps) {   // Ramer-Douglas-Peucker
+    const [a, b] = [pts[0], pts.at(-1)], len = dist(a, b);
+    let far = 0, at = 0;
+    pts.forEach((p, i) => { const d = len < 1 ? dist(a, p) : Math.abs((b[0] - a[0]) * (a[1] - p[1]) - (a[0] - p[0]) * (b[1] - a[1])) / len; if (d > far) { far = d; at = i; } });
+    return far > eps ? [...corners(pts.slice(0, at + 1), eps), ...corners(pts.slice(at), eps).slice(1)] : [a, b];
+  }
+  function tidy(s) {
+    const length = s.reduce((t, p, i) => t + (i ? dist(p, s[i - 1]) : 0), 0);
+    if (s.length < 8 || length < R() * 3) return s;
+    const xs = s.map(p => p[0]), ys = s.map(p => p[1]);
+    const x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
+    const centre = [(x0 + x1) / 2, (y0 + y1) / 2], rx = (x1 - x0) / 2, ry = (y1 - y0) / 2;
+    if (dist(s[0], s.at(-1)) > length * .18) {   // open: alleen een bijna rechte streek rechtzetten
+      return corners(s, length * .05).length === 2 ? poly([s[0], straight(s[0], s.at(-1))]) : s;
+    }
+    // Ellips: alle punten ongeveer op afstand 1 in genormaliseerde coordinaten.
+    const radii = s.map(p => Math.hypot((p[0] - centre[0]) / (rx || 1), (p[1] - centre[1]) / (ry || 1)));
+    const mean = radii.reduce((a, b) => a + b) / radii.length;
+    const spread = Math.sqrt(radii.reduce((a, r) => a + (r - mean) ** 2, 0) / radii.length) / mean;
+    // Begin halverwege bij het verste punt, zodat het startpunt geen valse hoek is.
+    const from = s.reduce((best, p, i) => dist(p, centre) > dist(s[best], centre) ? i : best, 0);
+    const loop = [...s.slice(from), ...s.slice(0, from + 1)];
+    const found = corners(loop, Math.hypot(rx, ry) * .18).length - 1;
+    if (found === 3) { const c3 = corners(loop, Math.hypot(rx, ry) * .18).slice(0, 3); return poly([...c3, c3[0]]); }
+    if (spread < .09) return shape('cirkel', centre, Math.abs(rx - ry) < rx * .25 ? (rx + ry) / 2 : rx, Math.abs(rx - ry) < rx * .25 ? (rx + ry) / 2 : ry);
+    if (found === 4) return shape('rechthoek', centre, Math.abs(rx - ry) < rx * .15 ? (rx + ry) / 2 : rx, Math.abs(rx - ry) < rx * .15 ? (rx + ry) / 2 : ry);
+    return s;
+  }
+  function finishFree(s) {
+    if (!auto) return;
+    const i = strokes.indexOf(s), neat = tidy(s);
+    if (i >= 0 && neat !== s) { remember(); strokes = strokes.map(x => x === s ? neat : x); say('Vorm rechtgezet. "Ongedaan" geeft je eigen lijn terug.'); }
+  }
+  api.shape = kind => {
+    const last = strokes.at(-1), at = last && last.line && last.length === 1 ? last[0] : [W / 2, H / 2];
+    remember();
+    strokes = [...(last?.length === 1 ? strokes.slice(0, -1) : strokes), shape(kind, at, H * (kind === 'rechthoek' ? .3 : .18), H * .18)];
+  };
+
+  // Pen per hand: 2 vingers = vrij tekenen, 3 vingers = punt (tik) of rechte lijn (sleep).
+  function finish(pen) {
+    if (pen.kind === 2) return finishFree(pen.stroke);
+    if (pen.kind !== 3) return;
+    remember();
+    strokes = [...strokes, poly(dist(pen.start, pen.end) > R() ? [pen.start, pen.end] : [pen.start])];
+  }
+  function hand(h, now) {
+    let pen = pens.get(h.id);
+    if (!pen) pens.set(h.id, pen = {kind: 0, next: 0, since: now});
+    pen.seen = now;
+    if (h.raw !== pen.next) { pen.next = h.raw; pen.since = now; pen.first = h.mid; }
+    // Even volhouden, zodat de overgang van 2 naar 3 vingers niets tekent.
+    if (pen.next !== pen.kind && now - pen.since > (pen.next ? 180 : 120)) {
+      finish(pen);
+      pen.kind = pen.next;
+      if (pen.kind) {
+        pen.start = snap(pen.first); pen.end = pen.start;
+        if (pen.kind === 2) { remember(); pen.stroke = [pen.start]; strokes = [...strokes, pen.stroke]; }
+      }
+    }
+    if (pen.kind && h.raw === pen.kind) {
+      if (pen.kind === 2) pen.stroke.push(h.mid);
+      else pen.end = straight(pen.start, h.mid);
+    }
   }
 
   function wiped(h, now) {
-    if (!h.open) { h.path = []; return false; }
-    h.path = h.path.filter(p => now - p[0] < 2500).concat([[now, ...h.pts[9]]]);
+    if (h.open) h.openAt = now;
+    if (!h.openAt || now - h.openAt > 350) { h.path = []; return false; }   // even onscherp mag
+    h.path = h.path.filter(p => now - p[0] < 3000).concat([[now, ...h.pts[9]]]);
     const turns = axis => {
       let n = 0, dir = 0, edge = h.path[0][axis];
       for (const p of h.path) {
         const d = p[axis] - edge;
         if (dir * d > 0) edge = p[axis];
-        else if (Math.abs(d) > W * .1) { if (dir) n++; dir = Math.sign(d); edge = p[axis]; }
+        else if (Math.abs(d) > W * .07) { if (dir) n++; dir = Math.sign(d); edge = p[axis]; }
       }
       return n;
     };
     const xs = h.path.map(p => p[1]), span = Math.max(...xs) - Math.min(...xs);
-    return (turns(2) >= 2 && span > W * .45) || (turns(1) >= 3 && span > W * .3);   // V-vormig, of heen en weer
+    const side = turns(1), up = turns(2);
+    wipeCount = Math.max(side, up);
+    return (up >= 2 && span > W * .25) || (side >= 2 && span > W * .22);
   }
 
   function gestures(list, now) {
+    wipeCount = 0;
     for (const h of list) {
-      if (wiped(h, now)) { api.clear(); seen.forEach(x => x.path = []); say('Gewist. Zeg "ongedaan" om terug te halen.'); return; }
+      if (wiped(h, now)) { api.clear(); seen.forEach(x => { x.path = []; x.openAt = 0; }); say('Gewist. Zeg "ongedaan" om terug te halen.'); return; }
     }
-    if (list.length === 2) lastTwo = now;
-    if (list.length === 2) {   // twee handen: punten en rechte lijnen
-      free = null; block = true;
-      if (!anchor) {
-        const h = list.find(x => x.pinch);
-        if (h) { anchor = snap(h.mid); owner = h.id; }
-        return;
-      }
-      const a = list.find(h => h.id === owner), b = list.find(h => h.id !== owner);
-      if (!a) { anchor = rubber = null; armed = false; return; }
-      if (!a.pinch) { commit(); anchor = null; return; }   // loslaten = lijn vastzetten
-      const tip = b.pinch ? b.mid : b.pts[8];
-      if (!armed && !b.pinch && dist(tip, anchor) < R() * 1.6) armed = true;
-      if (armed) {
-        rubber = [anchor, straight(anchor, tip)];
-        if (b.pinch && dist(tip, anchor) > R() * 1.6) commit();   // knijpen = eindpunt
-      }
-      return;
-    }
-    if (now - lastTwo < 400) return;   // hand even kwijt: niets veranderen
-    anchor = rubber = null; armed = false;
-    const h = list[0];
-    if (!h?.pinch) { free = null; block = false; return; }
-    if (block) return;
-    if (!free) { remember(); free = []; strokes.push(free); }
-    free.push(h.mid);
+    for (const h of list) hand(h, now);
+    for (const [id, pen] of pens) if (now - pen.seen > 300) { finish(pen); pens.delete(id); }
   }
 
   function line(points, width, colour) {
@@ -577,10 +636,10 @@ const cam = (() => {
   function drawHand(h) {
     for (const bone of BONES) line(bone.map(i => h.pts[i]), 1, '#7fd4ffcc');
     h.pts.forEach((p, i) => TIPS.includes(i) || dot(p, 2.5, '#38c6ff', true));
-    for (const i of TIPS) { dot(h.pts[i], R() * .55, h.pinch && i < 9 ? '#ffffff' : '#38c6ff'); dot(h.pts[i], 2.5, '#cdefff', true); }   // trefzones
+    for (const i of TIPS) { dot(h.pts[i], R() * .55, i === 4 && h.raw || i === 8 && h.raw > 1 || i === 12 && h.raw === 3 ? '#ffffff' : '#38c6ff'); dot(h.pts[i], 2.5, '#cdefff', true); }   // trefzones
   }
   const drawStrokes = () => {
-    for (const s of strokes) { line(s, 3, '#ffffff'); if (s.line) s.forEach(p => dot(p, 5, '#38c6ff', true)); }
+    for (const s of strokes) { line(s, 3, '#ffffff'); if (s.line) s.forEach(p => dot(p, 6, '#38c6ff', true)); }
   };
 
   let now_hands = [];
@@ -601,8 +660,10 @@ const cam = (() => {
     if (real) mirror();
     else { c.globalAlpha = .1; mirror(); c.globalAlpha = 1; if (body) figure(body); }
     drawStrokes();
-    if (rubber) line(rubber, 2, '#cdefff');
-    if (anchor) { dot(anchor, R(), armed ? '#ffffff' : '#38c6ff'); dot(anchor, 5, '#ffffff', true); }
+    for (const pen of pens.values()) if (pen.kind === 3) { line([pen.start, pen.end], 2, '#cdefff'); dot(pen.start, R(), '#ffffff'); }
+    if (wipeCount) { c.fillStyle = '#cdefff'; c.font = `${H / 18}px monospace`; c.fillText('ZEMEN ' + '▮'.repeat(Math.min(wipeCount, 2)) + '▯'.repeat(Math.max(0, 2 - wipeCount)), 20, H - 24); }
+    const swept = (performance.now() - flash) / 500;
+    if (flash && swept < 1) { const x = swept * W * 1.3; c.fillStyle = '#38c6ff66'; c.fillRect(x - W * .3, 0, W * .3, H); line([[x, 0], [x, H]], 4, '#ffffff'); }
     now_hands.forEach(drawHand);
   }
   let frames = 0;
@@ -613,9 +674,9 @@ const cam = (() => {
     return [(e.clientX - r.left - (r.width - W * k) / 2) / k, (e.clientY - r.top - (r.height - H * k) / 2) / k];
   };
   let pen;
-  screen.onpointerdown = e => { mouse = true; screen.setPointerCapture(e.pointerId); remember(); pen = [where(e)]; strokes.push(pen); };
+  screen.onpointerdown = e => { mouse = true; screen.setPointerCapture(e.pointerId); remember(); pen = [snap(where(e))]; strokes = [...strokes, pen]; };
   screen.onpointermove = e => { if (mouse) pen.push(where(e)); };
-  screen.onpointerup = screen.onpointercancel = () => { mouse = false; };
+  screen.onpointerup = screen.onpointercancel = () => { if (mouse) finishFree(pen); mouse = false; };
   api.start = async () => {
     if (api.on) return;
     let chosen = ''; try { chosen = localStorage.getItem('camera') || ''; } catch {}
@@ -644,6 +705,12 @@ const cam = (() => {
     try { localStorage.setItem('camera', $('device').value); } catch {}
     api.stop(true); api.start();
   };
+  api.size = big => {
+    $('cam').classList.toggle('big', big);
+    $('size').textContent = big ? 'Klein' : 'Groot';
+  };
+  $('size').onclick = () => api.size(!$('cam').classList.contains('big'));
+  $('auto').onclick = () => { auto = !auto; $('auto').setAttribute('aria-pressed', auto); };
   $('clear').onclick = () => api.clear();
   $('undo').onclick = () => api.undo();
   $('real').onclick = () => { real = !real; $('real').setAttribute('aria-pressed', real); };
@@ -662,6 +729,7 @@ $('sleep').onclick = () => {
   if (resume.talking) setTalk(true);
 };
 $('camera').onclick = () => cam.on ? cam.stop() : cam.start();
+cam.start();   // altijd aanwezig, klein in de hoek
 $('show').onclick = () => {
   if (busy) return;
   const image = cam.snapshot();
