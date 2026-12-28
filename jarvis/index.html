@@ -39,6 +39,7 @@
   #screen{flex:1;min-height:0;width:100%;object-fit:contain;background:#01060c;touch-action:none;cursor:crosshair}
   #cam nav{display:flex;gap:6px;padding:6px;flex-wrap:wrap}
   #camstatus{font-size:12px;color:#7fd4ff;padding:0 8px 6px}
+  #sleep{position:fixed;inset:0;z-index:10;display:none;background:#01050af2;border:0;border-radius:0;color:#38c6ff;letter-spacing:.4em;text-transform:uppercase;cursor:pointer}
 </style>
 <script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"}}</script>
 </head>
@@ -47,7 +48,9 @@
   <button type="button" id="sound" aria-pressed="true">Geluid aan</button>
   <button type="button" id="talk" aria-pressed="false">Gespreksmodus</button>
   <button type="button" id="camera" aria-pressed="false">Camera</button>
+  <button type="button" id="standby">Standby</button>
 </header>
+<button type="button" id="sleep">Standby · tik om te hervatten</button>
 <main>
   <aside class="hud">
     <div class="box">Lokale tijd<big id="clock">--:--</big><span id="date"></span></div>
@@ -113,7 +116,7 @@ requestAnimationFrame(draw);
 <script type="module">
 const $ = id => document.getElementById(id);
 const history = [];
-let password = '', busy = false, pending = null, sound = true, talking = false, calls = 0;
+let password = '', busy = false, pending = null, sound = true, standby = false, talking = false, calls = 0;
 
 function state(m, label) { mode = m; $('status').textContent = label; }
 const idle = () => state('idle', 'Tik om te spreken');
@@ -132,7 +135,21 @@ function fillVoices() {
 }
 speechSynthesis.onvoiceschanged = fillVoices; fillVoices();
 $('voice').onchange = () => { try { localStorage.setItem('stem', $('voice').value); } catch {} speak('Zo klink ik nu, Jesse.'); };
+// Vertel waarom camera of microfoon niet werkt.
+function why(what, code) {
+  const framed = window.self !== window.top ? ' Jarvis staat ingebouwd in een andere pagina: open /jarvis/ los in een tabblad.' : '';
+  const reasons = {
+    NotAllowedError: 'toegang geweigerd. Klik op het icoon links van het adres, sta camera en microfoon toe en herlaad. Controleer ook Windows: Instellingen, Privacy.',
+    'not-allowed': 'toegang geweigerd. Klik op het icoon links van het adres, sta de microfoon toe en herlaad.',
+    'service-not-allowed': 'deze browser staat spraakherkenning niet toe. Gebruik Google Chrome.',
+    network: 'de spraakdienst van deze browser is niet bereikbaar. Gebruik Google Chrome (in Edge gaat dit vaak mis).',
+    NotFoundError: 'geen apparaat gevonden.', 'audio-capture': 'geen microfoon gevonden.',
+    NotReadableError: 'een ander programma gebruikt het apparaat. Sluit bijvoorbeeld Teams of Discord.'
+  };
+  return `${what}: ${reasons[code] || 'fout ' + code + '.'}${framed}`;
+}
 function speak(text) {
+  if (standby) return;
   if (!text || !sound) { if (!busy) idle(); return; }   // niet afbreken: zinnen komen in de wachtrij
   const u = new SpeechSynthesisUtterance(text); u.lang = 'nl-NL'; u.rate = 1.1;
   const voice = voices().find(v => v.name === $('voice').value) || voices()[0];
@@ -318,7 +335,7 @@ async function import3d() {
     const renderer = new THREE.WebGLRenderer({antialias: true, alpha: true});
     renderer.setSize(view.clientWidth, view.clientHeight); view.replaceChildren(renderer.domElement);
     const controls = new OrbitControls(camera, renderer.domElement); controls.autoRotate = true;
-    renderer.setAnimationLoop(() => { controls.update(); renderer.render(scene, camera); });
+    renderer.setAnimationLoop(() => { if (standby) return; controls.update(); renderer.render(scene, camera); });
     stop3d = () => { renderer.setAnimationLoop(null); renderer.dispose(); renderer.forceContextLoss(); stop3d = () => {}; };
     $('stl').hidden = false;
     $('stl').onclick = () => {
@@ -344,9 +361,9 @@ async function meter() {
     return () => stream.getTracks().forEach(t => t.stop());
   } catch { return () => {}; }
 }
-let listening = false;
+let listening = false, current;
 async function listen() {
-  if (listening || (busy && !pending)) return;
+  if (standby || listening || (busy && !pending)) return;
   if (!SR) return state('idle', 'Spraak werkt niet in deze browser');
   listening = true; speechSynthesis.cancel();
   const stopMeter = await meter(), rec = new SR(); rec.lang = 'nl-NL';
@@ -355,7 +372,11 @@ async function listen() {
     if (/^stop( gesprek)?\.?$/i.test(said)) return setTalk(false);
     send(said);
   };
-  rec.onerror = e => { if (['not-allowed', 'audio-capture', 'network'].includes(e.error)) setTalk(false); };
+  rec.onerror = e => {
+    if (['no-speech', 'aborted'].includes(e.error)) return;
+    setTalk(false); add('jarvis', why('Microfoon', e.error));
+  };
+  current = rec;
   rec.onend = () => { listening = false; stopMeter(); if (mode === 'listen') idle(); };
   state('listen', 'Ik luister'); rec.start();
 }
@@ -474,15 +495,15 @@ const cam = (() => {
   api.start = async () => {
     if (api.on) return;
     try { stream = await navigator.mediaDevices.getUserMedia({video: {width: 640, height: 480}}); }
-    catch { add('jarvis', 'Ik krijg geen toegang tot de camera.'); return; }
+    catch (e) { add('jarvis', why('Camera', e.name)); return; }
     video.srcObject = stream; await video.play();
     W = screen.width = video.videoWidth || 640; H = screen.height = video.videoHeight || 480;
     api.on = true; $('cam').style.display = 'flex'; $('camera').setAttribute('aria-pressed', true);
     say('Camera aan. Volgen laden…'); frame();
     if (hands) say('Camera aan.'); else trackers();
   };
-  api.stop = () => {
-    api.on = false; stream?.getTracks().forEach(t => t.stop()); strokes = []; hand = body = null;
+  api.stop = keep => {
+    api.on = false; stream?.getTracks().forEach(t => t.stop()); if (!keep) strokes = []; hand = body = null;
     $('cam').style.display = 'none'; $('camera').setAttribute('aria-pressed', false);
   };
   // Foto met je schets erop; alleen verstuurd als jij erom vraagt.
@@ -495,6 +516,18 @@ const cam = (() => {
   $('real').onclick = () => { real = !real; $('real').setAttribute('aria-pressed', real); };
   return api;
 })();
+// Standby: microfoon, camera en stem uit. Je gesprek en schets blijven staan.
+let resume = {};
+$('standby').onclick = () => {
+  resume = {talking, camera: cam.on};
+  standby = true; talking = false; current?.abort(); speechSynthesis.cancel(); cam.stop(true);
+  $('talk').setAttribute('aria-pressed', false); $('sleep').style.display = 'block'; $('sleep').focus();
+};
+$('sleep').onclick = () => {
+  standby = false; $('sleep').style.display = 'none'; if (!busy) idle();
+  if (resume.camera) cam.start();
+  if (resume.talking) setTalk(true);
+};
 $('camera').onclick = () => cam.on ? cam.stop() : cam.start();
 $('show').onclick = () => {
   if (busy) return;
