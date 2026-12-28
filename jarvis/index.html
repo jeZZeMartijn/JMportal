@@ -74,7 +74,7 @@
   </aside>
   <section id="cam">
     <canvas id="screen" width="640" height="480" aria-label="Camerabeeld en tekenvel"></canvas>
-    <nav><button type="button" id="size">Groot</button><button type="button" id="show">Kijk, dit wil ik</button><button type="button" id="clear">Wissen</button><button type="button" id="undo">Ongedaan</button><button type="button" id="auto" aria-pressed="true">Auto-vorm</button><button type="button" id="real" aria-pressed="false">Echt beeld</button><select id="device" aria-label="Camera kiezen"></select></nav>
+    <nav><button type="button" id="holoClose">Sluit hologramvenster</button><button type="button" id="size">Groot</button><button type="button" id="show">Kijk, dit wil ik</button><button type="button" id="clear">Wissen</button><button type="button" id="undo">Ongedaan</button><button type="button" id="auto" aria-pressed="true">Auto-vorm</button><button type="button" id="real" aria-pressed="false">Echt beeld</button><select id="device" aria-label="Camera kiezen"></select></nav>
     <div id="camstatus"></div>
     <details><summary>Gebaren en commando's</summary><ul>
       <li><b>Punt zetten:</b> duim, wijs- en middelvinger (3) kort samen.</li>
@@ -692,8 +692,8 @@ const cam = (() => {
     model.position.copy(box.getCenter(new T.Vector3())).multiplyScalar(-k); model.scale.setScalar(k);
     const meshes = []; model.traverse(o => o.isMesh && meshes.push(o));
     for (const m of meshes) {   // doorschijnend met lichtgevende randen
-      m.material = new T.MeshBasicMaterial({color: '#1ea7ff', transparent: true, opacity: .14, depthWrite: false, side: T.DoubleSide});
-      m.add(new T.LineSegments(new T.EdgesGeometry(m.geometry, 8), new T.LineBasicMaterial({color: '#7fe0ff', transparent: true, opacity: .8})));
+      m.material = new T.MeshBasicMaterial({color: '#ff8a24', transparent: true, opacity: .12, depthWrite: false, side: T.DoubleSide});
+      m.add(new T.LineSegments(new T.EdgesGeometry(m.geometry, 8), new T.LineBasicMaterial({color: '#ffb15c', transparent: true, opacity: .95})));
     }
     const node = new T.Group(); node.add(model); node.rotation.set(.45, .6, 0); layer.scene.add(node);
     const n = holos.length;
@@ -720,7 +720,7 @@ const cam = (() => {
     }
     for (const o of holos) {
       o.node.position.set(o.x, H - o.y, 0); o.node.scale.setScalar(o.scale);
-      dot([o.x, o.y + o.radius * o.scale * 1.05], 3, '#38c6ff', true);
+      dot([o.x, o.y + o.radius * o.scale * 1.05], 3, '#ff8a24', true);
     }
     renderer.render(scene, camera);
     c.shadowColor = '#1ea7ff'; c.shadowBlur = 14; c.drawImage(renderer.domElement, 0, 0); c.shadowBlur = 0;
@@ -730,10 +730,20 @@ const cam = (() => {
       if (!api.on) await api.start();
       if (!api.on) return;
       await project(parts); api.size(true);
-      say('Hologram: 2 vingers verplaatsen, 3 vingers draaien, twee handen vergroten.');
+      $('cam').classList.add('hologram-window');
+      $('holoClose').hidden = false;
+      $('camstatus').textContent = 'HOLOGRAMVENSTER · 2 vingers verplaatsen · 3 vingers draaien · twee handen vergroten';
+      say('Het hologramvenster is geopend. Je bestaande tekening blijft behouden.');
     } catch { add('jarvis', 'Het hologram kon niet geladen worden.'); }
   };
-  api.dropHolos = () => { holos.forEach(o => layer.scene.remove(o.node)); holos = []; reset(); };
+  api.dropHolos = () => {
+    if (layer) holos.forEach(o => layer.scene.remove(o.node));
+    holos = []; reset();
+    $('cam').classList.remove('hologram-window');
+    $('holoClose').hidden = true;
+    if (api.on) $('camstatus').textContent = 'Camera aan.';
+  };
+  $('holoClose').onclick = () => { api.dropHolos(); api.size(false); say('Hologramvenster gesloten. Je tekening is behouden.'); };
 
   function line(points, width, colour) {
     c.strokeStyle = colour; c.lineWidth = width; c.lineCap = c.lineJoin = 'round'; c.beginPath();
