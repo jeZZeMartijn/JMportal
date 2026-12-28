@@ -59,7 +59,7 @@
   </aside>
   <section id="cam">
     <canvas id="screen" width="640" height="480" aria-label="Camerabeeld en tekenvel"></canvas>
-    <nav><button type="button" id="show">Kijk, dit wil ik</button><button type="button" id="clear">Wissen</button><button type="button" id="real" aria-pressed="false">Echt beeld</button></nav>
+    <nav><button type="button" id="show">Kijk, dit wil ik</button><button type="button" id="clear">Wissen</button><button type="button" id="real" aria-pressed="false">Echt beeld</button><select id="device" aria-label="Camera kiezen"></select></nav>
     <div id="camstatus"></div>
   </section>
   <section id="core">
@@ -348,25 +348,18 @@ async function import3d() {
   }};
 }
 
-// Spraak. De animatie reageert op het microfoonvolume (niet op Android: die kan de microfoon maar een keer openen).
+// Spraak. Alleen de spraakherkenning opent de microfoon; de animatie beweegt zonder volumemeting.
 const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-let audio;
-async function meter() {
-  if (/Android|iPhone|iPad/.test(navigator.userAgent)) { micLevel = () => .3 + .2 * Math.sin(Date.now() / 120); return () => {}; }
-  try {
-    const stream = await navigator.mediaDevices.getUserMedia({audio: true});
-    audio = audio || new AudioContext(); await audio.resume();
-    const an = audio.createAnalyser(), data = new Uint8Array(256); audio.createMediaStreamSource(stream).connect(an);
-    micLevel = () => { an.getByteTimeDomainData(data); return Math.min(1, data.reduce((s, v) => s + Math.abs(v - 128), 0) / 2500); };
-    return () => stream.getTracks().forEach(t => t.stop());
-  } catch { return () => {}; }
+function meter() {
+  micLevel = () => .3 + .2 * Math.sin(Date.now() / 120);
+  return () => {};
 }
 let listening = false, current;
 async function listen() {
   if (standby || listening || (busy && !pending)) return;
   if (!SR) return state('idle', 'Spraak werkt niet in deze browser');
   listening = true; speechSynthesis.cancel();
-  const stopMeter = await meter(), rec = new SR(); rec.lang = 'nl-NL';
+  const stopMeter = meter(), rec = new SR(); rec.lang = 'nl-NL';
   rec.onresult = e => {
     const said = e.results[0][0].transcript;
     if (/^stop( gesprek)?\.?$/i.test(said)) return setTalk(false);
@@ -494,9 +487,13 @@ const cam = (() => {
   screen.onpointerup = screen.onpointercancel = () => { mouse = false; drawing = false; };
   api.start = async () => {
     if (api.on) return;
-    try { stream = await navigator.mediaDevices.getUserMedia({video: {width: 640, height: 480}}); }
+    let chosen = ''; try { chosen = localStorage.getItem('camera') || ''; } catch {}
+    try { stream = await navigator.mediaDevices.getUserMedia({video: {width: 640, height: 480, deviceId: chosen ? {ideal: chosen} : undefined}}); }
     catch (e) { add('jarvis', why('Camera', e.name)); return; }
     video.srcObject = stream; await video.play();
+    const used = stream.getVideoTracks()[0].getSettings().deviceId;
+    const list = (await navigator.mediaDevices.enumerateDevices()).filter(d => d.kind === 'videoinput');
+    $('device').replaceChildren(...list.map((d, i) => new Option(d.label || `Camera ${i + 1}`, d.deviceId, false, d.deviceId === used)));
     W = screen.width = video.videoWidth || 640; H = screen.height = video.videoHeight || 480;
     api.on = true; $('cam').style.display = 'flex'; $('camera').setAttribute('aria-pressed', true);
     say('Camera aan. Volgen laden…'); frame();
@@ -511,6 +508,10 @@ const cam = (() => {
     if (video.readyState < 2) return;
     mirror(); for (const s of strokes) line(s, 5, '#ffffff');
     return screen.toDataURL('image/jpeg', .7).split(',')[1];
+  };
+  $('device').onchange = () => {
+    try { localStorage.setItem('camera', $('device').value); } catch {}
+    api.stop(true); api.start();
   };
   $('clear').onclick = () => { strokes = []; drawing = false; };
   $('real').onclick = () => { real = !real; $('real').setAttribute('aria-pressed', real); };
