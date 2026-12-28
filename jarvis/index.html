@@ -7,12 +7,21 @@
 <style>
   *{box-sizing:border-box}
   body{margin:0;height:100dvh;display:flex;flex-direction:column;background:#030a12 radial-gradient(#082038,#02060c);color:#cdefff;font-family:system-ui,sans-serif}
-  main{flex:1;min-height:0;display:flex;flex-wrap:wrap;overflow-y:auto}
+  main{flex:1;min-height:0;display:flex;flex-wrap:wrap;overflow-y:auto;overscroll-behavior:contain}
   #core{flex:1 1 320px;position:relative;z-index:1;display:flex;flex-direction:column;align-items:center;min-height:0;padding:8px 16px}
   canvas#orb{width:min(280px,60vw,34vh);aspect-ratio:1;cursor:pointer;flex:none}
   #status{color:#38c6ff;letter-spacing:.2em;text-transform:uppercase;font-size:12px;text-align:center}
-  #log{flex:1;overflow-y:auto;width:100%;max-width:640px}
+  #log{flex:1 1 0;min-height:100px;overflow-y:auto;overscroll-behavior:contain;width:100%;max-width:640px;scrollbar-gutter:stable;padding:0 8px}
   .me{opacity:.55;text-align:right}
+  #files{display:none;border-top:1px solid #1ea7ff55;padding:10px;max-height:42vh;overflow:auto}
+  .file-card{border:1px solid #1ea7ff55;background:#06182a;padding:10px;border-radius:9px;margin:8px 0}
+  .file-head{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+  .file-head strong{overflow-wrap:anywhere;flex:1}
+  .file-actions{display:flex;gap:6px;flex-wrap:wrap}
+  .file-actions button{padding:6px 10px;font-size:12px}
+  .file-preview{white-space:pre-wrap;overflow:auto;max-height:240px;background:#020a12;padding:9px;border-radius:6px;font:12px/1.5 ui-monospace,monospace}
+  .file-preview svg{max-width:100%;max-height:220px}
+  #stage{min-width:0}
   #ask{display:flex;flex-wrap:wrap;gap:8px;justify-content:center}
   #stage{flex:2 1 360px;display:none;flex-direction:column;min-height:45vh;border:1px solid #1ea7ff55;margin:8px;border-radius:12px;overflow:hidden}
   #view{flex:1 1 240px;min-height:0;overflow:hidden}
@@ -84,7 +93,7 @@
     <div id="log"></div>
     <div id="ask"></div>
   </section>
-  <section id="stage"><div id="view"></div><pre id="doc"></pre><button type="button" id="beam" hidden>Projecteer als hologram</button><button id="stl" hidden>Download STL om te printen</button></section>
+  <section id="stage"><div id="view"></div><pre id="doc"></pre><button type="button" id="beam" hidden>Projecteer als hologram</button><button id="stl" hidden>Download STL om te printen</button><div id="files" aria-live="polite"></div></section>
 </main>
 <form id="form"><input id="text" placeholder="Zeg of typ iets" autocomplete="off"><button>Stuur</button></form>
 
@@ -136,8 +145,11 @@ let password = '', busy = false, pending = null, sound = true, standby = false, 
 function state(m, label) { mode = m; $('status').textContent = label; }
 const idle = () => state('idle', 'Tik om te spreken');
 function add(cls, text) {
+  const log = $('log');
+  const wasAtBottom = log.scrollHeight - log.scrollTop - log.clientHeight < 48;
   const p = document.createElement('p'); p.className = cls; p.textContent = text;
-  $('log').append(p); p.scrollIntoView();
+  log.append(p);
+  if (wasAtBottom) log.scrollTop = log.scrollHeight;
 }
 // Beste Nederlandse stem eerst: 'Natural' (Edge) klinkt het menselijkst.
 const rank = v => (/natural/i.test(v.name) ? 4 : /google|enhanced|premium/i.test(v.name) ? 2 : 0) + (v.lang.replace('_', '-') === 'nl-NL' ? 1 : 0);
@@ -272,10 +284,61 @@ async function send(text, image) {
   if (!speechSynthesis.speaking) idle();
 }
 
+
+const FILE_LIMIT = 8 * 1024 * 1024;
+function safeFileName(name) {
+  const clean = String(name || 'jarvis-bestand.txt').replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_').trim();
+  return clean.slice(0, 120) || 'jarvis-bestand.txt';
+}
+function base64Blob(data, mime) {
+  const binary = atob(data), chunks = [];
+  for (let i = 0; i < binary.length; i += 0x8000) {
+    const part = binary.slice(i, i + 0x8000);
+    const bytes = new Uint8Array(part.length);
+    for (let j = 0; j < part.length; j++) bytes[j] = part.charCodeAt(j);
+    chunks.push(bytes);
+  }
+  return new Blob(chunks, {type: mime || 'application/octet-stream'});
+}
+function downloadFile(file) {
+  const blob = base64Blob(file.data, file.mime);
+  const url = URL.createObjectURL(blob), a = document.createElement('a');
+  a.href = url; a.download = safeFileName(file.name); a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1500);
+}
+function renderFiles(files) {
+  const panel = $('files'); panel.replaceChildren();
+  if (!Array.isArray(files) || !files.length) { panel.style.display = 'none'; return; }
+  panel.style.display = 'block';
+  const heading = document.createElement('h3'); heading.textContent = `Bestanden (${files.length})`; panel.append(heading);
+  for (const file of files) {
+    if (!file || typeof file.data !== 'string' || file.data.length > FILE_LIMIT * 1.4) continue;
+    const card = document.createElement('article'); card.className = 'file-card';
+    const head = document.createElement('div'); head.className = 'file-head';
+    const name = document.createElement('strong'); name.textContent = safeFileName(file.name);
+    const actions = document.createElement('div'); actions.className = 'file-actions';
+    const down = document.createElement('button'); down.type = 'button'; down.textContent = 'Download';
+    down.onclick = () => downloadFile(file);
+    actions.append(down);
+    if (typeof file.preview === 'string') {
+      const copy = document.createElement('button'); copy.type = 'button'; copy.textContent = 'Kopieer';
+      copy.onclick = async () => { try { await navigator.clipboard.writeText(file.preview); copy.textContent = 'Gekopieerd'; } catch { copy.textContent = 'Kopiëren niet beschikbaar'; } };
+      actions.append(copy);
+    }
+    head.append(name, actions); card.append(head);
+    if (typeof file.preview === 'string' && file.preview) {
+      const preview = document.createElement('pre'); preview.className = 'file-preview';
+      preview.textContent = file.preview.slice(0, 12000); card.append(preview);
+    }
+    panel.append(card);
+  }
+}
+
 async function show(r) {
-  if (!r.parts && !r.svg && !r.text) return;
+  if (!r.parts && !r.svg && !r.text && !r.files?.length) return;
   $('stage').style.display = 'flex';
   $('doc').textContent = r.text || '';
+  renderFiles(r.files || []);
   $('view').replaceChildren(); $('view').style.display = r.parts || r.svg ? 'block' : 'none';
   $('stl').hidden = true; $('beam').hidden = !r.parts; $('beam').onclick = () => cam.hologram(r.parts); stop3d();
   if (r.parts) {
