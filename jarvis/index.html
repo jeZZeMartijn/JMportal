@@ -1,0 +1,900 @@
+<!DOCTYPE html>
+<html lang="nl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Jarvis</title>
+<style>
+  *{box-sizing:border-box}
+  body{margin:0;height:100dvh;display:flex;flex-direction:column;background:#030a12 radial-gradient(#082038,#02060c);color:#cdefff;font-family:system-ui,sans-serif}
+  main{flex:1;min-height:0;display:flex;flex-wrap:wrap;overflow-y:auto;overscroll-behavior:contain}
+  #core{flex:1 1 320px;position:relative;z-index:1;display:flex;flex-direction:column;align-items:center;min-height:0;padding:8px 16px}
+  canvas#orb{width:min(280px,60vw,34vh);aspect-ratio:1;cursor:pointer;flex:none}
+  #status{color:#38c6ff;letter-spacing:.2em;text-transform:uppercase;font-size:12px;text-align:center}
+  #log{flex:1 1 0;min-height:100px;overflow-y:auto;overscroll-behavior:contain;width:100%;max-width:640px;scrollbar-gutter:stable;padding:0 8px}
+  .me{opacity:.55;text-align:right}
+  #files{display:none;border-top:1px solid #1ea7ff55;padding:10px;max-height:42vh;overflow:auto}
+  .file-card{border:1px solid #1ea7ff55;background:#06182a;padding:10px;border-radius:9px;margin:8px 0}
+  .file-head{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+  .file-head strong{overflow-wrap:anywhere;flex:1}
+  .file-actions{display:flex;gap:6px;flex-wrap:wrap}
+  .file-actions button{padding:6px 10px;font-size:12px}
+  .file-preview{white-space:pre-wrap;overflow:auto;max-height:240px;background:#020a12;padding:9px;border-radius:6px;font:12px/1.5 ui-monospace,monospace}
+  .file-preview svg{max-width:100%;max-height:220px}
+  #stage{min-width:0}
+  #ask{display:flex;flex-wrap:wrap;gap:8px;justify-content:center}
+  #stage{flex:2 1 360px;display:none;flex-direction:column;min-height:45vh;border:1px solid #1ea7ff55;margin:8px;border-radius:12px;overflow:hidden}
+  #view{flex:1 1 240px;min-height:0;overflow:hidden}
+  #view canvas{display:block}
+  pre:empty{display:none}
+  #view img{width:100%;height:100%;object-fit:contain;background:#eef9ff}
+  pre{white-space:pre-wrap;margin:0;padding:12px;overflow:auto;max-height:40vh}
+  form{display:flex;gap:8px;padding:10px}
+  select{max-width:100%;margin-top:6px}
+  input,button,select{background:#06182a;color:#cdefff;border:1px solid #1ea7ff;border-radius:8px;padding:11px;font:inherit}
+  input{flex:1;min-width:0}
+  body::before{content:"";position:fixed;inset:0;pointer-events:none;background-image:linear-gradient(#1ea7ff12 1px,transparent 1px),linear-gradient(90deg,#1ea7ff12 1px,transparent 1px);background-size:40px 40px}
+  header{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:8px 10px;border-bottom:1px solid #1ea7ff44;position:relative}
+  header b{letter-spacing:.5em;color:#38c6ff;margin-right:auto}
+  header button{padding:6px 12px;font-size:13px}
+  button[aria-pressed=true]{background:#0b6fb8;color:#fff}
+  .hud{width:190px;padding:10px;font:11px/1.9 ui-monospace,monospace;letter-spacing:.1em;color:#7fd4ff;text-transform:uppercase}
+  .box{border:1px solid #1ea7ff55;border-left:3px solid #38c6ff;padding:8px 10px;margin-bottom:10px;background:#06182a99}
+  .box big{display:block;font-size:24px;color:#cdefff}
+  .bar{height:4px;background:#1ea7ff22;margin:2px 0 6px}
+  .bar i{display:block;height:100%;width:0;background:#38c6ff}
+  @media(max-width:900px){.hud{display:none}}
+  #cam{flex:2 1 420px;display:none;flex-direction:column;margin:8px;border:1px solid #1ea7ff88;border-radius:12px;overflow:hidden;position:relative;min-height:45vh}
+  #screen{flex:1;min-height:0;width:100%;object-fit:contain;background:#01060c;touch-action:none;cursor:crosshair}
+  #cam nav{display:flex;gap:6px;padding:6px;flex-wrap:wrap}
+  #camstatus{font-size:12px;color:#7fd4ff;padding:0 8px 6px}
+  #sleep{position:fixed;inset:0;z-index:10;display:none;background:#01050af2;border:0;border-radius:0;color:#38c6ff;letter-spacing:.4em;text-transform:uppercase;cursor:pointer}
+  details{font-size:12px;color:#7fd4ff;padding:0 8px 6px;max-height:30%;overflow:auto;flex:none}
+  #cam:not(.big){position:fixed;left:10px;bottom:72px;width:min(320px,44vw);min-height:0;margin:0;z-index:5;background:#030a12;box-shadow:0 0 24px #1ea7ff55}
+  #cam:not(.big) #screen{flex:none;height:auto;aspect-ratio:16/9}
+  #cam:not(.big) nav>:not(#size),#cam:not(.big) details,#cam:not(.big) #camstatus{display:none}
+  #cam:not(.big) nav{position:absolute;right:0;top:0}
+  #cam:not(.big) nav button{padding:3px 8px;font-size:11px}
+</style>
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"}}</script>
+</head>
+<body>
+<header><b>JARVIS</b>
+  <button type="button" id="sound" aria-pressed="true">Geluid aan</button>
+  <button type="button" id="talk" aria-pressed="false">Gespreksmodus</button>
+  <button type="button" id="camera" aria-pressed="false">Camera</button>
+  <button type="button" id="standby">Standby</button>
+</header>
+<button type="button" id="sleep">Standby · tik om te hervatten</button>
+<main>
+  <aside class="hud">
+    <div class="box">Lokale tijd<big id="clock">--:--</big><span id="date"></span></div>
+    <div class="box">Microfoon<div class="bar"><i id="mbar"></i></div>Antwoordtijd<big id="latency">–</big></div>
+    <div class="box">Aanvragen<big id="count">0</big>Verbinding<br><span id="online">–</span></div>
+  </aside>
+  <section id="cam">
+    <canvas id="screen" width="640" height="480" aria-label="Camerabeeld en tekenvel"></canvas>
+    <nav><button type="button" id="holoClose">Sluit hologramvenster</button><button type="button" id="size">Groot</button><button type="button" id="show">Kijk, dit wil ik</button><button type="button" id="clear">Wissen</button><button type="button" id="undo">Ongedaan</button><button type="button" id="auto" aria-pressed="true">Auto-vorm</button><button type="button" id="real" aria-pressed="false">Echt beeld</button><select id="device" aria-label="Camera kiezen"></select></nav>
+    <div id="camstatus"></div>
+    <details><summary>Gebaren en commando's</summary><ul>
+      <li><b>Punt zetten:</b> duim, wijs- en middelvinger (3) kort samen.</li>
+      <li><b>Rechte lijn:</b> 3 vingers samen op een punt, slepen, loslaten.</li>
+      <li><b>Vrij tekenen:</b> duim en wijsvinger (2) samen. Start op een punt en de lijn begint daar.</li>
+      <li><b>Auto-vorm:</b> een gesloten rondje, vierkant of driehoek wordt strak.</li>
+      <li><b>Alles wissen:</b> open hand twee keer heen en weer, als een raam zemen.</li>
+      <li><b>Hologram:</b> zeg "hologram kubus" (of bol, cilinder, piramide, ring), of "hologram van een banaan". 2 vingers verplaatsen, 3 vingers draaien, met twee handen vergroten. "Hologram weg" ruimt op. Muis: slepen, Shift draait, wiel vergroot.</li>
+      <li><b>Zeg of typ:</b> "cirkel", "vierkant", "rechthoek", "driehoek", "wis", "ongedaan", "groot", "klein".</li>
+    </ul></details>
+  </section>
+  <section id="core">
+    <canvas id="orb" width="600" height="600" role="button" tabindex="0" aria-label="Praat met Jarvis"></canvas>
+    <div id="status" aria-live="polite">Tik om te spreken</div>
+    <select id="voice" aria-label="Stem" hidden></select>
+    <div id="log"></div>
+    <div id="ask"></div>
+  </section>
+  <section id="stage"><div id="view"></div><pre id="doc"></pre><button type="button" id="beam" hidden>Projecteer als hologram</button><button id="stl" hidden>Download STL om te printen</button><div id="files" aria-live="polite"></div></section>
+</main>
+<form id="form"><input id="text" placeholder="Zeg of typ iets" autocomplete="off"><button>Stuur</button></form>
+
+<script>
+// Animatie: eigen ontwerp, los van de rest zodat hij altijd draait.
+const orb = document.getElementById('orb'), g = orb.getContext('2d');
+let mode = 'idle', level = 0, micLevel = () => 0;
+function draw(t) {
+  t /= 1000;
+  level *= .9;
+  if (mode === 'listen') level = Math.max(level, micLevel());
+  if (mode === 'speak') level = Math.max(level, .25 + .2 * Math.sin(t * 11) * Math.sin(t * 3.7));
+  const think = mode === 'think';
+  g.clearRect(0, 0, 600, 600); g.save(); g.translate(300, 300);
+  g.strokeStyle = g.fillStyle = '#38c6ff'; g.shadowColor = '#1ea7ff'; g.shadowBlur = 18;
+  for (let i = 0; i < 4; i++) {
+    const r = 90 + i * 45 + level * 18 * i, a = t * (think ? 2.4 : .25) * (i % 2 ? -1 : 1) + i;
+    g.lineWidth = i === 1 ? 10 : 3;
+    for (let k = 0; k < 3; k++) {
+      const len = think ? .5 + .4 * Math.sin(t * 3 + i + k) : 1.5;
+      g.beginPath(); g.arc(0, 0, r, a + k * 2.094, a + k * 2.094 + len); g.stroke();
+    }
+  }
+  for (let i = 0; i < 72; i++) {
+    const a = i / 72 * 6.283, h = 4 + level * 70 * Math.abs(Math.sin(i * 2.7 + t * 9));
+    g.lineWidth = 3; g.beginPath();
+    g.moveTo(Math.cos(a) * 55, Math.sin(a) * 55); g.lineTo(Math.cos(a) * (55 + h / 2), Math.sin(a) * (55 + h / 2)); g.stroke();
+  }
+  g.shadowBlur = 0;
+  for (let i = 0; i < 120; i++) {
+    const a = i / 120 * 6.283 + t * .06, big = i % 10 === 0;
+    g.lineWidth = big ? 3 : 1; g.beginPath();
+    g.moveTo(Math.cos(a) * 272, Math.sin(a) * 272); g.lineTo(Math.cos(a) * (big ? 292 : 282), Math.sin(a) * (big ? 292 : 282)); g.stroke();
+  }
+  g.lineWidth = 1; g.setLineDash([4, 9]);
+  for (const r of [70, 115, 250]) { g.beginPath(); g.arc(0, 0, r, -t * .2, -t * .2 + 6.283); g.stroke(); }
+  g.setLineDash([]); g.shadowBlur = 18;
+  g.beginPath(); g.arc(0, 0, 30 + level * 22 + Math.sin(t * 2) * 3, 0, 6.283); g.fill(); g.restore();
+  requestAnimationFrame(draw);
+}
+requestAnimationFrame(draw);
+</script>
+
+<script type="module">
+const $ = id => document.getElementById(id);
+const history = [];
+let password = '', busy = false, pending = null, sound = true, standby = false, talking = false, calls = 0;
+
+function state(m, label) { mode = m; $('status').textContent = label; }
+const idle = () => state('idle', 'Tik om te spreken');
+function add(cls, text) {
+  const log = $('log');
+  const wasAtBottom = log.scrollHeight - log.scrollTop - log.clientHeight < 48;
+  const p = document.createElement('p'); p.className = cls; p.textContent = text;
+  log.append(p);
+  if (wasAtBottom) log.scrollTop = log.scrollHeight;
+}
+// Beste Nederlandse stem eerst: 'Natural' (Edge) klinkt het menselijkst.
+const rank = v => (/natural/i.test(v.name) ? 4 : /google|enhanced|premium/i.test(v.name) ? 2 : 0) + (v.lang.replace('_', '-') === 'nl-NL' ? 1 : 0);
+const voices = () => speechSynthesis.getVoices().filter(v => v.lang.toLowerCase().startsWith('nl')).sort((a, b) => rank(b) - rank(a));
+function fillVoices() {
+  let saved = ''; try { saved = localStorage.getItem('stem') || ''; } catch {}
+  const list = voices();
+  $('voice').replaceChildren(...list.map(v => new Option(v.name, v.name, false, v.name === saved)));
+  $('voice').hidden = list.length < 2;
+}
+speechSynthesis.onvoiceschanged = fillVoices; fillVoices();
+$('voice').onchange = () => { try { localStorage.setItem('stem', $('voice').value); } catch {} speak('Zo klink ik nu, Jesse.'); };
+// Vertel waarom camera of microfoon niet werkt.
+function why(what, code) {
+  const framed = window.self !== window.top ? ' Jarvis staat ingebouwd in een andere pagina: open /jarvis/ los in een tabblad.' : '';
+  const reasons = {
+    NotAllowedError: 'toegang geweigerd. Klik op het icoon links van het adres, sta camera en microfoon toe en herlaad. Controleer ook Windows: Instellingen, Privacy.',
+    'not-allowed': 'toegang geweigerd. Klik op het icoon links van het adres, sta de microfoon toe en herlaad.',
+    'service-not-allowed': 'deze browser staat spraakherkenning niet toe. Gebruik Google Chrome.',
+    network: 'de spraakdienst van deze browser is niet bereikbaar. Gebruik Google Chrome (in Edge gaat dit vaak mis).',
+    NotFoundError: 'geen apparaat gevonden.', 'audio-capture': 'geen microfoon gevonden.',
+    NotReadableError: 'een ander programma gebruikt het apparaat. Sluit bijvoorbeeld Teams of Discord.'
+  };
+  return `${what}: ${reasons[code] || 'fout ' + code + '.'}${framed}`;
+}
+function speak(text) {
+  if (standby) return;
+  if (!text || !sound) { if (!busy) idle(); return; }   // niet afbreken: zinnen komen in de wachtrij
+  const u = new SpeechSynthesisUtterance(text); u.lang = 'nl-NL'; u.rate = 1.1;
+  const voice = voices().find(v => v.name === $('voice').value) || voices()[0];
+  if (voice) u.voice = voice;
+  u.onstart = () => state('speak', 'Jarvis spreekt');
+  u.onboundary = () => { level = .5 + Math.random() * .5; };
+  u.onend = u.onerror = () => busy ? state('think', 'Ik werk eraan') : idle();
+  speechSynthesis.speak(u);
+}
+async function call(kind, hist) {
+  const started = performance.now(); $('count').textContent = ++calls;
+  const r = await fetch('/api/chat', {method: 'POST', body: JSON.stringify({password, mode: kind, history: hist})});
+  const d = await r.json().catch(() => ({error: 'Geen geldig antwoord van de server.'}));
+  $('latency').textContent = ((performance.now() - started) / 1000).toFixed(1) + ' s';
+  if (r.status === 401) password = '';
+  if (!r.ok) throw new Error(d.error);
+  return d;
+}
+
+// Vraag stellen terwijl het werk al loopt.
+function ask(q) {
+  const box = $('ask'); box.replaceChildren();
+  let done;
+  const promise = new Promise(res => done = res);
+  const choose = option => { box.replaceChildren(); pending = null; add('me', option.label); done(option); };
+  for (const o of q.options || []) {
+    const b = document.createElement('button'); b.type = 'button'; b.textContent = o.label;
+    b.onclick = () => choose(o); box.append(b);
+  }
+  pending = {choose, options: q.options || []};
+  return {promise, close: () => { box.replaceChildren(); pending = null; done(null); }};
+}
+
+async function send(text, image) {
+  text = text.trim();
+  if (!text) return;
+  // Lokale commando's: kosten geen aanvraag.
+  const command = text.toLowerCase().replace(/^jarvis[, ]+/, '').replace(/[.!]$/, '');
+  if (!image && /^(wis|wissen|wis alles|wis (de )?tekening)$/.test(command)) { add('me', text); return cam.clear(); }
+  if (!image && /^(ongedaan( maken)?|stap terug)$/.test(command)) { add('me', text); return cam.undo(); }
+  if (!image && cam.on && /^(groot|klein)$/.test(command)) { add('me', text); return cam.size(command === 'groot'); }
+  const basic = !image && command.match(/^(?:(?:toon|projecteer|maak) )?(?:een )?hologram(?: van)?(?: een)? (kubus|bol|cilinder|piramide|ring)$/);
+  if (basic) {
+    add('me', text);
+    return cam.hologram([{kubus: {type: 'box', size: [50, 50, 50]}, bol: {type: 'sphere', radius: 30},
+      cilinder: {type: 'cylinder', top: 25, bottom: 25, height: 60}, piramide: {type: 'cylinder', top: .1, bottom: 40, height: 55},
+      ring: {type: 'torus', radius: 30, tube: 8}}[basic[1]]]);
+  }
+  if (!image && /^(hologram(men)? weg|(verwijder|wis) (het |de )?hologram(men)?)$/.test(command)) { add('me', text); return cam.dropHolos(); }
+  const figureName = cam.on && !image && command.match(/^(?:teken )?(?:een )?(cirkel|vierkant|rechthoek|driehoek)$/);
+  if (figureName) { add('me', text); return cam.shape(figureName[1]); }
+  if (pending) {
+    const hit = pending.options.find(o => text.toLowerCase().includes(o.label.toLowerCase()));
+    return pending.choose(hit || {label: text});
+  }
+  if (busy) return;
+  speechSynthesis.cancel();
+  password = password || prompt('Wachtwoord') || '';
+  busy = true; add('me', text); state('think', 'Even denken');
+  const before = history.length;
+  if (!image && /^(jarvis[, ]+)?kijk\b/i.test(text)) {
+    if (cam.on) image = cam.snapshot();
+    else await cam.start();
+  }
+  history.push({role: 'user', text, image});
+  try {
+    const first = image ? {work: true, reply: 'Ik kijk even mee.'} : await call('fast', history);
+    add('jarvis', first.reply); if (!first.work || !first.question?.options) speak(first.reply);
+    if (!first.work) {
+      history.push({role: 'model', text: first.reply});
+    } else {
+      const q = first.question?.options ? first.question : null;
+      let choice = null, asked = null;
+      if (q) { add('jarvis', q.text); speak(first.reply + ' ' + q.text); asked = ask(q); asked.promise.then(c => choice = c); }
+      let hist = history;
+      if (q?.blocking) {
+        state('idle', 'Ik wacht op je antwoord');
+        const c = await asked.promise;
+        hist = [...history.slice(0, -1), {role: 'user', text: `${text}\n${q.text} ${c.label}`}];
+        history[history.length - 1] = hist.at(-1);
+      }
+      state('think', 'Ik werk eraan');
+      let result = await call('strong', hist);
+      await new Promise(r => setTimeout(r));
+      asked?.close();   // Geen antwoord: standaardkeuze blijft staan.
+      if (q && !q.blocking && choice && !choice.colors) {
+        show(result);
+        state('think', 'Ik verwerk je antwoord');
+        result = await call('strong', [...history, {role: 'model', text: JSON.stringify(result)},
+                                       {role: 'user', text: `${q.text} ${choice.label}. Pas het aan.`}]);
+      } else if (choice?.colors) {
+        result.colors = choice.colors;
+      }
+      show(result);
+      history.push({role: 'model', text: JSON.stringify(result)});
+      if (result.parts && /hologram|projecteer/i.test(text)) cam.hologram(result.parts);
+      add('jarvis', result.say); speak(result.say);
+    }
+  } catch (e) {
+    history.length = before; $('ask').replaceChildren(); pending = null;
+    add('jarvis', e.message);
+  }
+  history.forEach(m => delete m.image);
+  busy = false;
+  if (!speechSynthesis.speaking) idle();
+}
+
+
+const FILE_LIMIT = 8 * 1024 * 1024;
+function safeFileName(name) {
+  const clean = String(name || 'jarvis-bestand.txt').replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_').trim();
+  return clean.slice(0, 120) || 'jarvis-bestand.txt';
+}
+function base64Blob(data, mime) {
+  const binary = atob(data), chunks = [];
+  for (let i = 0; i < binary.length; i += 0x8000) {
+    const part = binary.slice(i, i + 0x8000);
+    const bytes = new Uint8Array(part.length);
+    for (let j = 0; j < part.length; j++) bytes[j] = part.charCodeAt(j);
+    chunks.push(bytes);
+  }
+  return new Blob(chunks, {type: mime || 'application/octet-stream'});
+}
+function downloadFile(file) {
+  const blob = base64Blob(file.data, file.mime);
+  const url = URL.createObjectURL(blob), a = document.createElement('a');
+  a.href = url; a.download = safeFileName(file.name); a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1500);
+}
+function renderFiles(files) {
+  const panel = $('files'); panel.replaceChildren();
+  if (!Array.isArray(files) || !files.length) { panel.style.display = 'none'; return; }
+  panel.style.display = 'block';
+  const heading = document.createElement('h3'); heading.textContent = `Bestanden (${files.length})`; panel.append(heading);
+  for (const file of files) {
+    if (!file || typeof file.data !== 'string' || file.data.length > FILE_LIMIT * 1.4) continue;
+    const card = document.createElement('article'); card.className = 'file-card';
+    const head = document.createElement('div'); head.className = 'file-head';
+    const name = document.createElement('strong'); name.textContent = safeFileName(file.name);
+    const actions = document.createElement('div'); actions.className = 'file-actions';
+    const down = document.createElement('button'); down.type = 'button'; down.textContent = 'Download';
+    down.onclick = () => downloadFile(file);
+    actions.append(down);
+    if (typeof file.preview === 'string') {
+      const copy = document.createElement('button'); copy.type = 'button'; copy.textContent = 'Kopieer';
+      copy.onclick = async () => { try { await navigator.clipboard.writeText(file.preview); copy.textContent = 'Gekopieerd'; } catch { copy.textContent = 'Kopiëren niet beschikbaar'; } };
+      actions.append(copy);
+    }
+    head.append(name, actions); card.append(head);
+    if (typeof file.preview === 'string' && file.preview) {
+      const preview = document.createElement('pre'); preview.className = 'file-preview';
+      preview.textContent = file.preview.slice(0, 12000); card.append(preview);
+    }
+    panel.append(card);
+  }
+}
+
+async function show(r) {
+  if (!r.parts && !r.svg && !r.text && !r.files?.length) return;
+  $('stage').style.display = 'flex';
+  $('doc').textContent = r.text || '';
+  renderFiles(r.files || []);
+  $('view').replaceChildren(); $('view').style.display = r.parts || r.svg ? 'block' : 'none';
+  $('stl').hidden = true; $('beam').hidden = !r.parts; $('beam').onclick = () => cam.hologram(r.parts); stop3d();
+  if (r.parts) {
+    try { await (await import3d()).render(r.parts, r.colors); }
+    catch (e) { $('view').textContent = 'Het 3D-model kon niet geladen worden.'; }
+  } else if (r.svg) {
+    const img = new Image(); img.alt = 'Schets';   // Als afbeelding: scripts in de SVG draaien niet.
+    img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(r.svg);
+    $('view').append(img);
+  }
+}
+
+let stop3d = () => {};
+async function import3d() {
+  const THREE = await import('three');
+  const {OrbitControls} = await import('three/addons/controls/OrbitControls.js');
+  const {STLExporter} = await import('three/addons/exporters/STLExporter.js');
+
+  function tube(points, radii) {
+    const curve = new THREE.CatmullRomCurve3(points.map(p => new THREE.Vector3(...p)));
+    const S = 60, R = 24, geo = new THREE.TubeGeometry(curve, S, 1, R, false);
+    const pos = geo.attributes.position, v = new THREE.Vector3();
+    for (let i = 0; i <= S; i++) {
+      const c = curve.getPointAt(i / S), f = i / S * (radii.length - 1), k = Math.min(Math.floor(f), radii.length - 2);
+      const radius = radii.length < 2 ? radii[0] : radii[k] + (radii[k + 1] - radii[k]) * (f - k);
+      for (let j = 0; j <= R; j++) {
+        const n = i * (R + 1) + j;
+        v.fromBufferAttribute(pos, n).sub(c).multiplyScalar(radius).add(c);
+        pos.setXYZ(n, v.x, v.y, v.z);
+      }
+    }
+    // Uiteinden dichtmaken, anders is de STL niet printbaar.
+    const vertices = Array.from(pos.array), index = Array.from(geo.index.array);
+    for (const [i, flip] of [[0, false], [S, true]]) {
+      const c = curve.getPointAt(i / S), centre = vertices.length / 3;
+      vertices.push(c.x, c.y, c.z);
+      for (let j = 0; j < R; j++) {
+        const a = i * (R + 1) + j;
+        index.push(...(flip ? [centre, a + 1, a] : [centre, a, a + 1]));
+      }
+    }
+    const out = new THREE.BufferGeometry();
+    out.setAttribute('position', new THREE.Float32BufferAttribute(vertices, 3));
+    out.setAttribute('uv', new THREE.Float32BufferAttribute(new Array(vertices.length / 3 * 2).fill(0), 2));
+    out.setIndex(index); out.computeVertexNormals();
+    return out;
+  }
+  function geometry(p) {
+    if (p.type === 'box') return new THREE.BoxGeometry(...p.size);
+    if (p.type === 'sphere') return new THREE.SphereGeometry(p.radius, 48, 32).scale(...(p.scale || [1, 1, 1]));
+    if (p.type === 'cylinder') return new THREE.CylinderGeometry(p.top, p.bottom, p.height, 48);
+    if (p.type === 'torus') return new THREE.TorusGeometry(p.radius, p.tube, 24, 64);
+    if (p.type === 'tube') return tube(p.points, p.radii);
+    return null;
+  }
+  function paint(geo, colors) {
+    const pos = geo.attributes.position, out = [], palette = colors.map(c => new THREE.Color(c));
+    geo.computeBoundingSphere();
+    const s = 6 / geo.boundingSphere.radius;
+    for (let i = 0; i < pos.count; i++) {
+      const n = Math.sin(pos.getX(i) * s) + Math.sin(pos.getY(i) * s * 1.7) + Math.sin(pos.getZ(i) * s * 1.3);
+      const c = palette[Math.floor((n + 3) / 6 * palette.length * .999)];
+      out.push(c.r, c.g, c.b);
+    }
+    geo.setAttribute('color', new THREE.Float32BufferAttribute(out, 3));
+  }
+
+  function build(parts, colors) {
+    const group = new THREE.Group();
+    for (const p of parts) {
+      const geo = geometry(p);
+      if (!geo) continue;
+      const main = colors && p.main;
+      if (main) paint(geo, colors);
+      const mesh = new THREE.Mesh(geo, new THREE.MeshStandardMaterial(
+        {color: main ? '#ffffff' : p.color || '#38c6ff', vertexColors: !!main, roughness: .55, side: THREE.DoubleSide}));
+      mesh.position.set(...(p.position || [0, 0, 0]));
+      mesh.rotation.set(...(p.rotation || [0, 0, 0]).map(THREE.MathUtils.degToRad));
+      group.add(mesh);
+    }
+    return group;
+  }
+
+  return {THREE, build, render(parts, colors) {
+    const view = $('view'), scene = new THREE.Scene(), group = build(parts, colors);
+    const box = new THREE.Box3().setFromObject(group), size = box.getSize(new THREE.Vector3()).length() || 100;
+    group.position.sub(box.getCenter(new THREE.Vector3()));
+    scene.add(group, new THREE.HemisphereLight('#ffffff', '#002244', 2), new THREE.GridHelper(size * 1.5, 20, '#0b4a73', '#06263d'));
+    scene.children.at(-1).position.y = group.position.y + box.min.y;
+    const light = new THREE.DirectionalLight('#ffffff', 2); light.position.set(1, 2, 1); scene.add(light);
+    const camera = new THREE.PerspectiveCamera(40, view.clientWidth / view.clientHeight, size / 100, size * 20);
+    camera.position.set(size * .5, size * .6, size * 1.1);
+    const renderer = new THREE.WebGLRenderer({antialias: true, alpha: true});
+    renderer.setSize(view.clientWidth, view.clientHeight); view.replaceChildren(renderer.domElement);
+    const controls = new OrbitControls(camera, renderer.domElement); controls.autoRotate = true;
+    renderer.setAnimationLoop(() => { if (standby) return; controls.update(); renderer.render(scene, camera); });
+    stop3d = () => { renderer.setAnimationLoop(null); renderer.dispose(); renderer.forceContextLoss(); stop3d = () => {}; };
+    $('stl').hidden = false;
+    $('stl').onclick = () => {
+      // Slicers verwachten Z omhoog.
+      const copy = group.clone(); const root = new THREE.Group(); root.add(copy); root.rotation.x = Math.PI / 2; root.updateMatrixWorld(true);
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(new Blob([new STLExporter().parse(root, {binary: true})]));
+      a.download = 'jarvis-model.stl'; a.click();
+    };
+  }};
+}
+
+// Spraak. Alleen de spraakherkenning opent de microfoon; de animatie beweegt zonder volumemeting.
+const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+function meter() {
+  micLevel = () => .3 + .2 * Math.sin(Date.now() / 120);
+  return () => {};
+}
+let listening = false, current;
+async function listen() {
+  if (standby || listening || (busy && !pending)) return;
+  if (!SR) return state('idle', 'Spraak werkt niet in deze browser');
+  listening = true; speechSynthesis.cancel();
+  const stopMeter = meter(), rec = new SR(); rec.lang = 'nl-NL';
+  rec.onresult = e => {
+    const said = e.results[0][0].transcript;
+    if (/^stop( gesprek)?\.?$/i.test(said)) return setTalk(false);
+    send(said);
+  };
+  rec.onerror = e => {
+    if (['no-speech', 'aborted'].includes(e.error)) return;
+    setTalk(false); add('jarvis', why('Microfoon', e.error));
+  };
+  current = rec;
+  rec.onend = () => { listening = false; stopMeter(); if (mode === 'listen') idle(); };
+  state('listen', 'Ik luister'); rec.start();
+}
+orb.onclick = listen;
+function setTalk(on) {
+  talking = on; $('talk').setAttribute('aria-pressed', on);
+  if (on) listen();
+}
+$('talk').onclick = () => setTalk(!talking);
+// In gespreksmodus weer luisteren zodra Jarvis uitgesproken is.
+setInterval(() => { if (talking && !speechSynthesis.speaking) listen(); }, 700);
+$('sound').onclick = () => {
+  sound = !sound; $('sound').setAttribute('aria-pressed', sound); $('sound').textContent = sound ? 'Geluid aan' : 'Geluid uit';
+  if (!sound) { speechSynthesis.cancel(); if (!busy) idle(); }
+};
+setInterval(() => {
+  const now = new Date();
+  $('clock').textContent = now.toLocaleTimeString('nl-NL', {hour: '2-digit', minute: '2-digit'});
+  $('date').textContent = now.toLocaleDateString('nl-NL', {weekday: 'short', day: 'numeric', month: 'short'});
+  $('online').textContent = navigator.onLine ? 'online' : 'offline';
+  $('mbar').style.width = (listening ? micLevel() * 100 : 0) + '%';
+}, 250);
+
+// Camera: draadfiguur in plaats van je echte beeld, tekenen door duim en wijsvinger samen te knijpen.
+const cam = (() => {
+  const screen = $('screen'), c = screen.getContext('2d'), video = document.createElement('video');
+  video.muted = true; video.playsInline = true;
+  let stream, hands, pose, strokes = [], past = [], real = false, W = 640, H = 480, lastTime = -1, body, count = 0, seen = [];
+  const say = t => $('camstatus').textContent = t;
+  const api = {on: false};
+  const BONES = [[0,1,2,3,4],[0,5,6,7,8],[9,10,11,12],[13,14,15,16],[0,17,18,19,20],[5,9,13,17]];
+  const TIPS = [4, 8, 12, 16, 20];
+  const dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
+  const R = () => W * .04;   // trefzone van een punt
+
+  async function trackers() {
+    try {
+      const base = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14';
+      const v = await import(base + '/vision_bundle.mjs');
+      const files = await v.FilesetResolver.forVisionTasks(base + '/wasm');
+      const models = 'https://storage.googleapis.com/mediapipe-models/';
+      const make = async (Task, path, extra) => {
+        for (const delegate of ['GPU', 'CPU']) {
+          try { return await Task.createFromOptions(files, {runningMode: 'VIDEO', ...extra, baseOptions: {modelAssetPath: models + path, delegate}}); }
+          catch (e) { if (delegate === 'CPU') throw e; }
+        }
+      };
+      hands = await make(v.HandLandmarker, 'hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task',
+        {numHands: 2, minHandDetectionConfidence: .6, minHandPresenceConfidence: .6, minTrackingConfidence: .5});
+      pose = await make(v.PoseLandmarker, 'pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task', {});
+      say('Klaar. Eén hand: knijpen is tekenen. Twee handen: rechte lijnen.');
+    } catch { say('Volgen laden mislukt. Teken met muis of vinger.'); real = true; }
+  }
+
+  // Stabiliseren (One Euro-filter): stil bij stilstaan, snel bij snel bewegen.
+  function smooth(state, value, dt) {
+    if (state.x === undefined) { state.x = value; state.d = 0; return value; }
+    const alpha = cutoff => 1 / (1 + 1 / (2 * Math.PI * cutoff * dt));
+    state.d += alpha(1) * ((value - state.x) / dt - state.d);
+    state.x += alpha(1.2 + .012 * Math.abs(state.d)) * (value - state.x);
+    return state.x;
+  }
+  function track(found, now) {
+    const free = seen.filter(h => now - h.t < 300);
+    const next = found.map(lm => {
+      const raw = lm.map(p => [(1 - p.x) * W, p.y * H]);   // gespiegeld
+      let h = free.sort((a, b) => dist(a.pts[0], raw[0]) - dist(b.pts[0], raw[0]))[0];
+      if (h && dist(h.pts[0], raw[0]) < W * .45) free.splice(free.indexOf(h), 1);
+      else h = {id: ++count, f: raw.map(() => [{}, {}]), pinch: false, path: []};
+      const dt = Math.min(.1, Math.max(.001, (now - (h.t || now - 33)) / 1000));
+      h.pts = raw.map((p, i) => [smooth(h.f[i][0], p[0], dt), smooth(h.f[i][1], p[1], dt)]);
+      h.t = now;
+      const P = h.pts, size = dist(P[0], P[9]);
+      const near = (i, was) => dist(P[4], P[i]) < size * (was ? .5 : .32);
+      const two = near(8, h.raw > 1), three = two && near(12, h.raw === 3);
+      h.raw = three ? 3 : two ? 2 : 0;
+      h.pinch = two;
+      h.mid = [(P[4][0] + P[8][0]) / 2, (P[4][1] + P[8][1]) / 2];
+      h.open = !two && [8, 12, 16, 20].filter(i => dist(P[i], P[0]) > dist(P[i - 2], P[0]) * 1.1).length >= 3 && dist(P[4], P[8]) > size * .5;
+      return h;
+    });
+    seen = next.concat(free);
+    return next;
+  }
+
+  const remember = () => { past.push(strokes.slice()); if (past.length > 40) past.shift(); };
+  let pens = new Map(), flash = 0, wipeCount = 0, auto = true;
+  function reset() { pens = new Map(); }
+  api.clear = () => { if (strokes.length) { remember(); flash = performance.now(); } strokes = []; reset(); };
+  api.undo = () => { if (past.length) strokes = past.pop(); reset(); };
+
+  // Vastklikken op hoekpunten en uiteinden.
+  const points = skip => strokes.filter(s => s !== skip).flatMap(s => s.line ? s : s.shape ? [] : [s[0], s.at(-1)]);
+  const snap = (p, skip) => points(skip).find(q => dist(p, q) < R()) || p;
+  function straight(a, p) {
+    const hit = snap(p);
+    if (hit !== p) return hit;
+    const angle = Math.abs(Math.atan2(p[1] - a[1], p[0] - a[0])), off = .12;
+    if (angle < off || Math.PI - angle < off) return [p[0], a[1]];
+    if (Math.abs(angle - Math.PI / 2) < off) return [a[0], p[1]];
+    return p;
+  }
+
+  // Automatische vormen.
+  const poly = (pts, extra) => Object.assign(pts, {line: true, ...extra});
+  function shape(kind, [x, y], rx, ry = rx) {
+    if (kind === 'cirkel') return Object.assign(Array.from({length: 65}, (_, i) => [x + rx * Math.cos(i / 64 * 6.283), y + ry * Math.sin(i / 64 * 6.283)]), {shape: true});
+    const corners = kind === 'driehoek' ? [[x, y - ry], [x + rx, y + ry], [x - rx, y + ry]] : [[x - rx, y - ry], [x + rx, y - ry], [x + rx, y + ry], [x - rx, y + ry]];
+    return poly([...corners, corners[0]]);
+  }
+  function corners(pts, eps) {   // Ramer-Douglas-Peucker
+    const [a, b] = [pts[0], pts.at(-1)], len = dist(a, b);
+    let far = 0, at = 0;
+    pts.forEach((p, i) => { const d = len < 1 ? dist(a, p) : Math.abs((b[0] - a[0]) * (a[1] - p[1]) - (a[0] - p[0]) * (b[1] - a[1])) / len; if (d > far) { far = d; at = i; } });
+    return far > eps ? [...corners(pts.slice(0, at + 1), eps), ...corners(pts.slice(at), eps).slice(1)] : [a, b];
+  }
+  function tidy(s) {
+    const length = s.reduce((t, p, i) => t + (i ? dist(p, s[i - 1]) : 0), 0);
+    if (s.length < 8 || length < R() * 3) return s;
+    const xs = s.map(p => p[0]), ys = s.map(p => p[1]);
+    const x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
+    const centre = [(x0 + x1) / 2, (y0 + y1) / 2], rx = (x1 - x0) / 2, ry = (y1 - y0) / 2;
+    if (dist(s[0], s.at(-1)) > length * .18) {   // open: alleen een bijna rechte streek rechtzetten
+      return corners(s, length * .05).length === 2 ? poly([s[0], straight(s[0], s.at(-1))]) : s;
+    }
+    // Ellips: alle punten ongeveer op afstand 1 in genormaliseerde coordinaten.
+    const radii = s.map(p => Math.hypot((p[0] - centre[0]) / (rx || 1), (p[1] - centre[1]) / (ry || 1)));
+    const mean = radii.reduce((a, b) => a + b) / radii.length;
+    const spread = Math.sqrt(radii.reduce((a, r) => a + (r - mean) ** 2, 0) / radii.length) / mean;
+    // Begin halverwege bij het verste punt, zodat het startpunt geen valse hoek is.
+    const from = s.reduce((best, p, i) => dist(p, centre) > dist(s[best], centre) ? i : best, 0);
+    const loop = [...s.slice(from), ...s.slice(0, from + 1)];
+    const found = corners(loop, Math.hypot(rx, ry) * .18).length - 1;
+    if (found === 3) { const c3 = corners(loop, Math.hypot(rx, ry) * .18).slice(0, 3); return poly([...c3, c3[0]]); }
+    if (spread < .09) return shape('cirkel', centre, Math.abs(rx - ry) < rx * .25 ? (rx + ry) / 2 : rx, Math.abs(rx - ry) < rx * .25 ? (rx + ry) / 2 : ry);
+    if (found === 4) return shape('rechthoek', centre, Math.abs(rx - ry) < rx * .15 ? (rx + ry) / 2 : rx, Math.abs(rx - ry) < rx * .15 ? (rx + ry) / 2 : ry);
+    return s;
+  }
+  function finishFree(s) {
+    if (!auto) return;
+    const i = strokes.indexOf(s), neat = tidy(s);
+    if (i >= 0 && neat !== s) { remember(); strokes = strokes.map(x => x === s ? neat : x); say('Vorm rechtgezet. "Ongedaan" geeft je eigen lijn terug.'); }
+  }
+  api.shape = kind => {
+    const last = strokes.at(-1), at = last && last.line && last.length === 1 ? last[0] : [W / 2, H / 2];
+    remember();
+    strokes = [...(last?.length === 1 ? strokes.slice(0, -1) : strokes), shape(kind, at, H * (kind === 'rechthoek' ? .3 : .18), H * .18)];
+  };
+
+  // Pen per hand: 2 vingers = vrij tekenen, 3 vingers = punt (tik) of rechte lijn (sleep).
+  function finish(pen) {
+    if (pen.holo) return;
+    if (pen.kind === 2) return finishFree(pen.stroke);
+    if (pen.kind !== 3) return;
+    remember();
+    strokes = [...strokes, poly(dist(pen.start, pen.end) > R() ? [pen.start, pen.end] : [pen.start])];
+  }
+  function hand(h, now) {
+    let pen = pens.get(h.id);
+    if (!pen) pens.set(h.id, pen = {kind: 0, next: 0, since: now});
+    pen.seen = now;
+    if (h.raw !== pen.next) { pen.next = h.raw; pen.since = now; pen.first = h.mid; }
+    // Even volhouden, zodat de overgang van 2 naar 3 vingers niets tekent.
+    if (pen.next !== pen.kind && now - pen.since > (pen.next ? 180 : 120)) {
+      finish(pen);
+      pen.kind = pen.next;
+      if (!pen.kind) pen.holo = null;
+      else pen.holo = pen.holo || grab(pen.first);
+      if (pen.holo) pen.last = h.mid;
+      else if (pen.kind) {
+        pen.start = snap(pen.first); pen.end = pen.start;
+        if (pen.kind === 2) { remember(); pen.stroke = [pen.start]; strokes = [...strokes, pen.stroke]; }
+      }
+    }
+    if (pen.holo) { if (h.raw === pen.kind) drag(pen, h.mid); return; }
+    if (pen.kind && h.raw === pen.kind) {
+      if (pen.kind === 2) pen.stroke.push(h.mid);
+      else pen.end = straight(pen.start, h.mid);
+    }
+  }
+
+  function wiped(h, now) {
+    if (h.open) h.openAt = now;
+    if (!h.openAt || now - h.openAt > 350) { h.path = []; return false; }   // even onscherp mag
+    h.path = h.path.filter(p => now - p[0] < 3000).concat([[now, ...h.pts[9]]]);
+    const turns = axis => {
+      let n = 0, dir = 0, edge = h.path[0][axis];
+      for (const p of h.path) {
+        const d = p[axis] - edge;
+        if (dir * d > 0) edge = p[axis];
+        else if (Math.abs(d) > W * .07) { if (dir) n++; dir = Math.sign(d); edge = p[axis]; }
+      }
+      return n;
+    };
+    const xs = h.path.map(p => p[1]), span = Math.max(...xs) - Math.min(...xs);
+    const side = turns(1), up = turns(2);
+    wipeCount = Math.max(side, up);
+    return (up >= 2 && span > W * .25) || (side >= 2 && span > W * .22);
+  }
+
+  function gestures(list, now) {
+    wipeCount = 0;
+    for (const h of list) {
+      if (wiped(h, now)) { api.clear(); seen.forEach(x => { x.path = []; x.openAt = 0; }); say('Gewist. Zeg "ongedaan" om terug te halen.'); return; }
+    }
+    for (const h of list) hand(h, now);
+    for (const [id, pen] of pens) if (now - pen.seen > 300) { finish(pen); pens.delete(id); }
+  }
+
+  // Hologrammen: eigen 3D-laag in beeldpunten, bovenop het camerabeeld.
+  let holos = [], layer;
+  async function project(parts) {
+    const lib = await import3d(), T = lib.THREE;
+    if (!layer) {
+      const renderer = new T.WebGLRenderer({alpha: true, antialias: true});
+      const scene = new T.Scene(), camera = new T.OrthographicCamera(0, W, H, 0, -5000, 5000);
+      camera.position.z = 2000; layer = {T, renderer, scene, camera};
+    }
+    const model = lib.build(parts), box = new T.Box3().setFromObject(model);
+    const size = box.getSize(new T.Vector3()), radius = H * .17, k = radius * 2 / (Math.max(size.x, size.y, size.z) || 1);
+    model.position.copy(box.getCenter(new T.Vector3())).multiplyScalar(-k); model.scale.setScalar(k);
+    const meshes = []; model.traverse(o => o.isMesh && meshes.push(o));
+    for (const m of meshes) {   // doorschijnend met lichtgevende randen
+      m.material = new T.MeshBasicMaterial({color: '#ff8a24', transparent: true, opacity: .12, depthWrite: false, side: T.DoubleSide});
+      m.add(new T.LineSegments(new T.EdgesGeometry(m.geometry, 8), new T.LineBasicMaterial({color: '#ffb15c', transparent: true, opacity: .95})));
+    }
+    const node = new T.Group(); node.add(model); node.rotation.set(.45, .6, 0); layer.scene.add(node);
+    const n = holos.length;
+    holos.push({node, x: W * (.5 + .18 * ((n + 1 >> 1) % 3) * (n % 2 ? 1 : -1)), y: H * .5, scale: 1, radius});
+  }
+  const grab = p => [...holos].reverse().find(o => dist(p, [o.x, o.y]) < o.radius * o.scale);
+  const resize = (o, factor) => { o.scale = Math.min(2.5, Math.max(.3, o.scale * factor)); };
+  function drag(pen, p) {
+    const o = pen.holo, [dx, dy] = [p[0] - pen.last[0], p[1] - pen.last[1]];
+    const other = [...pens.values()].find(q => q !== pen && q.holo === o && q.kind);
+    if (other) {   // twee handen: groter, kleiner en kantelen
+      const before = dist(pen.last, other.last), after = dist(p, other.last);
+      if (before > 20) resize(o, after / before);
+      o.node.rotation.z -= Math.atan2(p[1] - other.last[1], p[0] - other.last[0]) - Math.atan2(pen.last[1] - other.last[1], pen.last[0] - other.last[0]);
+    } else if (pen.kind === 3) { o.node.rotation.y += dx * .012; o.node.rotation.x += dy * .012; }
+    else { o.x += dx; o.y += dy; }
+    pen.last = p;
+  }
+  function drawHolos() {
+    if (!holos.length) return;
+    const {renderer, scene, camera} = layer;
+    if (renderer.domElement.width !== W || renderer.domElement.height !== H) {
+      renderer.setSize(W, H, false); camera.right = W; camera.top = H; camera.updateProjectionMatrix();
+    }
+    for (const o of holos) {
+      o.node.position.set(o.x, H - o.y, 0); o.node.scale.setScalar(o.scale);
+      dot([o.x, o.y + o.radius * o.scale * 1.05], 3, '#ff8a24', true);
+    }
+    renderer.render(scene, camera);
+    c.shadowColor = '#1ea7ff'; c.shadowBlur = 14; c.drawImage(renderer.domElement, 0, 0); c.shadowBlur = 0;
+  }
+  api.hologram = async parts => {
+    try {
+      if (!api.on) await api.start();
+      if (!api.on) return;
+      await project(parts); api.size(true);
+      $('cam').classList.add('hologram-window');
+      $('holoClose').hidden = false;
+      $('camstatus').textContent = 'HOLOGRAMVENSTER · 2 vingers verplaatsen · 3 vingers draaien · twee handen vergroten';
+      say('Het hologramvenster is geopend. Je bestaande tekening blijft behouden.');
+    } catch { add('jarvis', 'Het hologram kon niet geladen worden.'); }
+  };
+  api.dropHolos = () => {
+    if (layer) holos.forEach(o => layer.scene.remove(o.node));
+    holos = []; reset();
+    $('cam').classList.remove('hologram-window');
+    $('holoClose').hidden = true;
+    if (api.on) $('camstatus').textContent = 'Camera aan.';
+  };
+  $('holoClose').onclick = () => { api.dropHolos(); api.size(false); say('Hologramvenster gesloten. Je tekening is behouden.'); };
+
+  function line(points, width, colour) {
+    c.strokeStyle = colour; c.lineWidth = width; c.lineCap = c.lineJoin = 'round'; c.beginPath();
+    points.forEach(([x, y], i) => i ? c.lineTo(x, y) : c.moveTo(x, y)); c.stroke();
+  }
+  const dot = (p, r, colour, fill) => { c.beginPath(); c.arc(...p, r, 0, 6.283); c.lineWidth = 1; c.strokeStyle = c.fillStyle = colour; fill ? c.fill() : c.stroke(); };
+  const mirror = () => { c.save(); c.translate(W, 0); c.scale(-1, 1); c.drawImage(video, 0, 0, W, H); c.restore(); };
+  const mix = (a, b, f) => [a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f];
+
+  function figure(lm) {
+    const at = i => [(1 - lm[i].x) * W, lm[i].y * H], vis = i => (lm[i].visibility ?? 1) > .5;
+    const blue = '#38c6ff', faint = '#38c6ff77';
+    c.shadowColor = '#1ea7ff'; c.shadowBlur = 8;
+    const limb = (a, b) => {
+      if (!vis(a) || !vis(b)) return;
+      const p = at(a), q = at(b), len = dist(p, q) || 1, nx = -(q[1] - p[1]) / len, ny = (q[0] - p[0]) / len, w = Math.min(W * .045, len * .18);
+      const edge = (f, side) => { const m = mix(p, q, f), r = w * (1 - .45 * f + .18 * Math.sin(f * Math.PI)) * side; return [m[0] + nx * r, m[1] + ny * r]; };
+      for (const side of [-1, -.75, -.45, -.15, .15, .45, .75, 1]) line(Array.from({length: 11}, (_, i) => edge(i / 10, side)), .7, Math.abs(side) === 1 ? blue : faint);
+      for (let i = 0; i <= 10; i++) line([edge(i / 10, -1), edge(i / 10, 1)], .6, faint);
+      dot(q, 6, blue); dot(q, 2, blue, true);
+    };
+    [[11, 13], [13, 15], [12, 14], [14, 16], [23, 25], [25, 27], [24, 26], [26, 28]].forEach(([a, b]) => limb(a, b));
+    if (vis(11) && vis(12)) {
+      const l = at(11), r = at(12), width = dist(l, r);
+      const hl = vis(23) ? at(23) : [l[0], l[1] + width * 1.3], hr = vis(24) ? at(24) : [r[0], r[1] + width * 1.3];
+      const torso = (u, v) => { const pinched = .5 + (u - .5) * (1 - .22 * Math.sin(v * Math.PI)); return mix(mix(l, r, pinched), mix(hl, hr, pinched), v); };
+      for (let i = 0; i <= 12; i++) line(Array.from({length: 13}, (_, j) => torso(j / 12, i / 12)), .6, faint);
+      for (let j = 0; j <= 12; j++) line(Array.from({length: 13}, (_, i) => torso(j / 12, i / 12)), j % 12 ? .6 : 1.2, j % 12 ? faint : blue);
+      const core = torso(.5, .25);
+      for (const k of [.13, .1, .07]) dot(core, width * k, blue);
+      dot(core, width * .045, '#cdefff', true);
+      const head = at(0), rad = width * .27;
+      for (const k of [1, .87, .68, .45, .2]) { c.beginPath(); c.ellipse(...head, rad * k, rad * 1.3, 0, 0, 6.283); c.lineWidth = .7; c.strokeStyle = blue; c.stroke(); }
+      for (let y = -.8; y <= .81; y += .2) { const x = rad * Math.sqrt(1 - y * y); line([[head[0] - x, head[1] + y * rad * 1.3], [head[0] + x, head[1] + y * rad * 1.3]], .6, faint); }
+      line([[head[0], head[1] + rad * 1.3], mix(l, r, .5)], 1.2, blue);
+    }
+    c.shadowBlur = 0;
+  }
+
+  function drawHand(h) {
+    for (const bone of BONES) line(bone.map(i => h.pts[i]), 1, '#7fd4ffcc');
+    h.pts.forEach((p, i) => TIPS.includes(i) || dot(p, 2.5, '#38c6ff', true));
+    for (const i of TIPS) { dot(h.pts[i], R() * .55, i === 4 && h.raw || i === 8 && h.raw > 1 || i === 12 && h.raw === 3 ? '#ffffff' : '#38c6ff'); dot(h.pts[i], 2.5, '#cdefff', true); }   // trefzones
+  }
+  const drawStrokes = () => {
+    for (const s of strokes) { line(s, 3, '#ffffff'); if (s.line) s.forEach(p => dot(p, 6, '#38c6ff', true)); }
+  };
+
+  let now_hands = [];
+  function frame() {
+    if (!api.on) return;
+    requestAnimationFrame(frame);
+    if (video.readyState < 2) return;
+    if (video.currentTime !== lastTime) {
+      lastTime = video.currentTime;
+      const now = performance.now();
+      if (hands) {
+        now_hands = track(hands.detectForVideo(video, now).landmarks, now);
+        if (pose && (frames++ % 2 === 0)) body = pose.detectForVideo(video, now).landmarks[0];   // handen krijgen voorrang
+        if (!mouse) gestures(now_hands, now);
+      }
+    }
+    c.fillStyle = '#01060c'; c.fillRect(0, 0, W, H);
+    if (real) mirror();
+    else { c.globalAlpha = .1; mirror(); c.globalAlpha = 1; if (body) figure(body); }
+    drawHolos();
+    drawStrokes();
+    for (const pen of pens.values()) if (pen.kind === 3 && !pen.holo) { line([pen.start, pen.end], 2, '#cdefff'); dot(pen.start, R(), '#ffffff'); }
+    if (wipeCount) { c.fillStyle = '#cdefff'; c.font = `${H / 18}px monospace`; c.fillText('ZEMEN ' + '▮'.repeat(Math.min(wipeCount, 2)) + '▯'.repeat(Math.max(0, 2 - wipeCount)), 20, H - 24); }
+    const swept = (performance.now() - flash) / 500;
+    if (flash && swept < 1) { const x = swept * W * 1.3; c.fillStyle = '#38c6ff66'; c.fillRect(x - W * .3, 0, W * .3, H); line([[x, 0], [x, H]], 4, '#ffffff'); }
+    now_hands.forEach(drawHand);
+  }
+  let frames = 0;
+  // Muis of vinger.
+  let mouse = false;
+  const where = e => {
+    const r = screen.getBoundingClientRect(), k = Math.min(r.width / W, r.height / H);
+    return [(e.clientX - r.left - (r.width - W * k) / 2) / k, (e.clientY - r.top - (r.height - H * k) / 2) / k];
+  };
+  let pen;
+  let held;
+  screen.onpointerdown = e => { const o = grab(where(e)); if (o) { screen.setPointerCapture(e.pointerId); held = {holo: o, last: where(e)}; return; } mouse = true; screen.setPointerCapture(e.pointerId); remember(); pen = [snap(where(e))]; strokes = [...strokes, pen]; };
+  screen.onpointermove = e => { if (held) { held.kind = e.shiftKey ? 3 : 2; return drag(held, where(e)); } if (mouse) pen.push(where(e)); };
+  screen.onwheel = e => { const o = grab(where(e)); if (o) { e.preventDefault(); resize(o, e.deltaY < 0 ? 1.1 : .9); } };
+  screen.onpointerup = screen.onpointercancel = () => { held = null; if (mouse) finishFree(pen); mouse = false; };
+  api.start = async () => {
+    if (api.on) return;
+    let chosen = ''; try { chosen = localStorage.getItem('camera') || ''; } catch {}
+    try { stream = await navigator.mediaDevices.getUserMedia({video: {width: {ideal: 1280}, height: {ideal: 720}, deviceId: chosen ? {ideal: chosen} : undefined}}); }
+    catch (e) { add('jarvis', why('Camera', e.name)); return; }
+    video.srcObject = stream; await video.play();
+    const used = stream.getVideoTracks()[0].getSettings().deviceId;
+    const list = (await navigator.mediaDevices.enumerateDevices()).filter(d => d.kind === 'videoinput');
+    $('device').replaceChildren(...list.map((d, i) => new Option(d.label || `Camera ${i + 1}`, d.deviceId, false, d.deviceId === used)));
+    W = screen.width = video.videoWidth || 640; H = screen.height = video.videoHeight || 480;
+    api.on = true; $('cam').style.display = 'flex'; $('camera').setAttribute('aria-pressed', true);
+    say('Camera aan. Volgen laden…'); frame();
+    if (hands) say('Camera aan.'); else trackers();
+  };
+  api.stop = keep => {
+    api.on = false; stream?.getTracks().forEach(t => t.stop()); if (!keep) { strokes = []; past = []; api.dropHolos(); }
+    reset(); now_hands = seen = []; body = null;
+    $('cam').style.display = 'none'; $('camera').setAttribute('aria-pressed', false);
+  };
+  api.snapshot = () => {
+    if (video.readyState < 2) return;
+    mirror(); drawHolos(); drawStrokes();
+    return screen.toDataURL('image/jpeg', .7).split(',')[1];
+  };
+  $('device').onchange = () => {
+    try { localStorage.setItem('camera', $('device').value); } catch {}
+    api.stop(true); api.start();
+  };
+  api.size = big => {
+    $('cam').classList.toggle('big', big);
+    $('size').textContent = big ? 'Klein' : 'Groot';
+  };
+  $('size').onclick = () => api.size(!$('cam').classList.contains('big'));
+  $('auto').onclick = () => { auto = !auto; $('auto').setAttribute('aria-pressed', auto); };
+  $('clear').onclick = () => api.clear();
+  $('undo').onclick = () => api.undo();
+  $('real').onclick = () => { real = !real; $('real').setAttribute('aria-pressed', real); };
+  return api;
+})();
+// Standby: microfoon, camera en stem uit. Je gesprek en schets blijven staan.
+let resume = {};
+$('standby').onclick = () => {
+  resume = {talking, camera: cam.on};
+  standby = true; talking = false; current?.abort(); speechSynthesis.cancel(); cam.stop(true);
+  $('talk').setAttribute('aria-pressed', false); $('sleep').style.display = 'block'; $('sleep').focus();
+};
+$('sleep').onclick = () => {
+  standby = false; $('sleep').style.display = 'none'; if (!busy) idle();
+  if (resume.camera) cam.start();
+  if (resume.talking) setTalk(true);
+};
+$('camera').onclick = () => cam.on ? cam.stop() : cam.start();
+cam.start();   // altijd aanwezig, klein in de hoek
+$('show').onclick = () => {
+  if (busy) return;
+  const image = cam.snapshot();
+  if (image) send($('text').value || 'Kijk, dit wil ik.', image);
+  $('text').value = '';
+};
+orb.onkeydown = e => { if (e.key === 'Enter') orb.click(); };
+$('form').onsubmit = e => {
+  e.preventDefault();
+  if (busy && !pending) return;
+  send($('text').value); $('text').value = '';
+};
+</script>
+</body>
+</html>
