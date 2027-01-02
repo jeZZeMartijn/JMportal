@@ -1,5 +1,5 @@
 /* ControlPad: houd Windows ingedrukt en veeg over de touchpad.
-   Bouwen: gcc controlpad.c -O2 -municode -mwindows -static -o ControlPad.exe -lhid -lole32 -loleaut32 -lwbemuuid -lcomctl32 -lgdi32
+   Bouwen: gcc controlpad-basis.c -O2 -municode -mwindows -static -o ControlPad.exe -lhid -lole32 -loleaut32 -lwbemuuid -lcomctl32 -lgdi32
 
    Linker strook = volume, rechter strook = helderheid.
    Touchpad-parsing gebaseerd op TrackpadNumpad / emoacht/RawInput.Touchpad. */
@@ -26,7 +26,6 @@
 #include <hidpi.h>
 #include <stdio.h>
 #include <stdlib.h>
-#include <math.h>
 
 #define MAX_FINGERS 10
 #define LIFT_MS 120
@@ -34,14 +33,9 @@
 #define WM_TRAY (WM_APP + 1)
 #define WM_BRIGHT (WM_APP + 2)
 enum { SIDE_NONE, SIDE_VOLUME, SIDE_BRIGHT };
-enum { ID_ENABLED = 100, ID_VOL, ID_BRI, ID_WIDTH, ID_SPEED, ID_OPEN, ID_QUIT, ID_REL, ID_ABS, ID_PADMODE, ID_EDIT, ID_LABEL, ID_GRID, ID_CLEAR };
-enum { PAD_OFF, PAD_WIN, PAD_ALWAYS };
-#define MAX_ZONES 64
-#define TAP_MS 350
-#define TAP_MOVE 0.04f
-typedef struct { float x, y, w, h; WCHAR label[24]; } Zone;
+enum { ID_ENABLED = 100, ID_VOL, ID_BRI, ID_WIDTH, ID_SPEED, ID_OPEN, ID_QUIT, ID_REL, ID_ABS };
 
-typedef struct { BOOL used, engaged; int id, side, target; float x, y, rest; ULONGLONG seen, start; float sx, sy; BOOL tap; } Finger;
+typedef struct { BOOL used, engaged; int id, side, target; float x, y, rest; ULONGLONG seen; } Finger;
 
 static Finger fingers[MAX_FINGERS];
 static HWND hwnd, hStatus, hEnabled, hVolText, hVol, hBriText, hBri, hWidthText, hWidth, hSpeedText, hSpeed, hLog;
@@ -50,12 +44,6 @@ static BOOL enabled = TRUE, winHeld = FALSE, winUsed = FALSE;
 static int stripPct = 6, speedPct = 100;
 static BOOL absoluteMode = FALSE;
 static ULONGLONG blockClickUntil = 0;
-static Zone zones[MAX_ZONES];
-static int zoneCount = 0, padMode = PAD_WIN, selected = -1, dragMode = 0; /* 1 nieuw, 2 verplaats, 3 grootte */
-static BOOL editMode = FALSE;
-static float dragX, dragY;
-static Zone dragStart;
-static HWND hPadMode, hEdit, hLabel;
 static double scale = 1.0;
 static RECT padRect;
 static WCHAR iniPath[MAX_PATH];
@@ -252,139 +240,6 @@ static LRESULT CALLBACK KeyProc(int code, WPARAM wp, LPARAM lp) {
     return CallNextHookEx(NULL, code, wp, lp);
 }
 
-/* ---------------- Numpadzones ---------------- */
-static int ZoneAt(float x, float y) {
-    for (int i = zoneCount - 1; i >= 0; i--)
-        if (x >= zones[i].x && x <= zones[i].x + zones[i].w && y >= zones[i].y && y <= zones[i].y + zones[i].h) return i;
-    return -1;
-}
-
-static void SendVk(WORD vk, BOOL shift) {
-    INPUT in[4]; int n = 0;
-    DWORD ext = (vk >= VK_PRIOR && vk <= VK_DOWN) || vk == VK_DELETE ? KEYEVENTF_EXTENDEDKEY : 0;
-    if (shift) in[n++] = Key(VK_SHIFT, 0);
-    in[n++] = Key(vk, ext);
-    in[n++] = Key(vk, ext | KEYEVENTF_KEYUP);
-    if (shift) in[n++] = Key(VK_SHIFT, KEYEVENTF_KEYUP);
-    SendInput(n, in, sizeof(INPUT));
-}
-
-static void SendLabel(const WCHAR *label) {
-    static const struct { const WCHAR *name; WORD vk; } named[] = {
-        {L"Enter", VK_RETURN}, {L"Backspace", VK_BACK}, {L"Tab", VK_TAB}, {L"Space", VK_SPACE},
-        {L"Left", VK_LEFT}, {L"Right", VK_RIGHT}, {L"Up", VK_UP}, {L"Down", VK_DOWN},
-        {L"Delete", VK_DELETE}, {L"Escape", VK_ESCAPE} };
-    /* Met Windows ingedrukt zou "1" Win+1 worden: Windows heel even loslaten. */
-    WORD win = (GetAsyncKeyState(VK_LWIN) & 0x8000) ? VK_LWIN : (GetAsyncKeyState(VK_RWIN) & 0x8000) ? VK_RWIN : 0;
-    if (win) {
-        INPUT up[3] = { Key(VK_LCONTROL, 0), Key(VK_LCONTROL, KEYEVENTF_KEYUP),
-                        Key(win, KEYEVENTF_KEYUP | KEYEVENTF_EXTENDEDKEY) };
-        SendInput(3, up, sizeof(INPUT));
-    }
-    BOOL done = FALSE;
-    for (size_t i = 0; i < sizeof named / sizeof named[0] && !done; i++)
-        if (!_wcsicmp(label, named[i].name)) { SendVk(named[i].vk, FALSE); done = TRUE; }
-    for (const WCHAR *c = label; !done && *c; c++) {
-        SHORT scan = VkKeyScanW(*c);
-        if (scan != -1) SendVk(scan & 0xFF, (scan & 0x100) != 0);
-    }
-    if (win) { INPUT down = Key(win, KEYEVENTF_EXTENDEDKEY); SendInput(1, &down, sizeof(INPUT)); }
-}
-
-static void Release(Finger *f) {
-    f->used = FALSE;
-    if (!f->tap || !enabled || editMode || f->seen - f->start > TAP_MS) return;
-    int z = ZoneAt(f->sx, f->sy);
-    if (z < 0 || !zones[z].label[0]) return;
-    blockClickUntil = GetTickCount64() + 300;
-    SendLabel(zones[z].label);
-    WCHAR t[60]; swprintf(t, 60, L"Toets %ls", zones[z].label); AddLog(t);
-}
-
-static void SaveZones(void) {
-    WCHAR key[16], v[100];
-    WritePrivateProfileStringW(L"zones", NULL, NULL, iniPath);
-    swprintf(v, 100, L"%d", zoneCount); WritePrivateProfileStringW(L"zones", L"aantal", v, iniPath);
-    for (int i = 0; i < zoneCount; i++) {
-        swprintf(key, 16, L"z%d", i);
-        swprintf(v, 100, L"%d %d %d %d %ls", (int)(zones[i].x * 1000), (int)(zones[i].y * 1000),
-                 (int)(zones[i].w * 1000), (int)(zones[i].h * 1000), zones[i].label);
-        WritePrivateProfileStringW(L"zones", key, v, iniPath);
-    }
-}
-
-static void DefaultGrid(void) {
-    static const WCHAR *labels[12] = { L"7", L"8", L"9", L"4", L"5", L"6", L"1", L"2", L"3", L"0", L".", L"Enter" };
-    zoneCount = 12; selected = -1;
-    for (int i = 0; i < 12; i++) {
-        Zone z = { 0.20f + (i % 3) * 0.205f, 0.04f + (i / 3) * 0.235f, 0.19f, 0.215f, L"" };
-        wcscpy(z.label, labels[i]);
-        zones[i] = z;
-    }
-}
-
-static void LoadZones(void) {
-    int n = GetPrivateProfileIntW(L"zones", L"aantal", -1, iniPath);
-    if (n < 0) { DefaultGrid(); return; }
-    WCHAR key[16], v[100];
-    for (int i = 0; i < n && zoneCount < MAX_ZONES; i++) {
-        int x, y, w, h; Zone z = {0};
-        swprintf(key, 16, L"z%d", i);
-        GetPrivateProfileStringW(L"zones", key, L"", v, 100, iniPath);
-        if (swscanf(v, L"%d %d %d %d %23ls", &x, &y, &w, &h, z.label) < 4) continue;
-        z.x = x / 1000.0f; z.y = y / 1000.0f; z.w = w / 1000.0f; z.h = h / 1000.0f;
-        zones[zoneCount++] = z;
-    }
-}
-
-static float Clamp(float v, float lo, float hi) { return v < lo ? lo : v > hi ? hi : v; }
-
-/* Muisbewerking van zones in de tekening. button: 0 beweeg, 1 links neer, 2 links op, 3 rechts */
-static void EditZones(int button, int px, int py) {
-    float w = (float)(padRect.right - padRect.left), h = (float)(padRect.bottom - padRect.top);
-    float x = Clamp((px - padRect.left) / w, 0, 1), y = Clamp((py - padRect.top) / h, 0, 1);
-    POINT p = { px, py };
-    if (!editMode) return;
-    if (button == 3 && PtInRect(&padRect, p)) {
-        int z = ZoneAt(x, y);
-        if (z < 0) return;
-        memmove(&zones[z], &zones[z + 1], (zoneCount - z - 1) * sizeof zones[0]);
-        zoneCount--; selected = -1; SaveZones();
-    } else if (button == 1 && PtInRect(&padRect, p)) {
-        SetFocus(hwnd);
-        selected = ZoneAt(x, y);
-        if (selected < 0) {
-            if (zoneCount >= MAX_ZONES) return;
-            Zone z = { x, y, 0, 0, L"" };
-            zones[selected = zoneCount++] = z;
-            dragMode = 1;
-        } else {
-            Zone *z = &zones[selected];
-            dragMode = (z->x + z->w - x) * w < S(14) && (z->y + z->h - y) * h < S(14) ? 3 : 2;
-        }
-        dragX = x; dragY = y; dragStart = zones[selected];
-        SetWindowTextW(hLabel, zones[selected].label);
-        SetCapture(hwnd);
-    } else if (dragMode && selected >= 0) {
-        Zone *z = &zones[selected];
-        if (dragMode == 1) {
-            z->x = x < dragX ? x : dragX; z->y = y < dragY ? y : dragY;
-            z->w = x < dragX ? dragX - x : x - dragX; z->h = y < dragY ? dragY - y : y - dragY;
-        } else if (dragMode == 2) {
-            z->x = Clamp(dragStart.x + x - dragX, 0, 1 - z->w);
-            z->y = Clamp(dragStart.y + y - dragY, 0, 1 - z->h);
-        } else {
-            z->w = Clamp(dragStart.w + x - dragX, 0.06f, 1 - z->x);
-            z->h = Clamp(dragStart.h + y - dragY, 0.06f, 1 - z->y);
-        }
-        if (button == 2) {
-            if (z->w < 0.04f || z->h < 0.04f) { zoneCount--; selected = -1; }   /* alleen een klik */
-            dragMode = 0; ReleaseCapture(); SaveZones();
-        }
-    }
-    InvalidateRect(hwnd, &padRect, FALSE);
-}
-
 static BOOL StripFingerDown(void) {
     for (int i = 0; i < MAX_FINGERS; i++)
         if (fingers[i].used && fingers[i].side != SIDE_NONE) return TRUE;
@@ -411,7 +266,7 @@ static Finger *FindFinger(int id) {
 static void RemoveLifted(void) {
     ULONGLONG now = GetTickCount64();
     for (int i = 0; i < MAX_FINGERS; i++)
-        if (fingers[i].used && now - fingers[i].seen > LIFT_MS) Release(&fingers[i]);
+        if (fingers[i].used && now - fingers[i].seen > LIFT_MS) fingers[i].used = FALSE;
 }
 
 static void Touch(int id, float x, float y) {
@@ -424,14 +279,10 @@ static void Touch(int id, float x, float y) {
         f->used = TRUE; f->id = id; f->y = y;
         /* alleen de plek waar de vinger neerkomt bepaalt de strook */
         f->side = x <= strip ? SIDE_VOLUME : x >= 1 - strip ? SIDE_BRIGHT : SIDE_NONE;
-        f->sx = x; f->sy = y; f->start = GetTickCount64();
-        f->tap = f->side == SIDE_NONE && (padMode == PAD_ALWAYS || (padMode == PAD_WIN && WinActive()));
-        if (f->tap && padMode == PAD_WIN && ZoneAt(x, y) >= 0) winUsed = TRUE;
     }
     float dy = f->y - y;
     f->x = x; f->y = y; f->seen = GetTickCount64();
 
-    if (fabsf(x - f->sx) > TAP_MOVE || fabsf(y - f->sy) > TAP_MOVE) f->tap = FALSE;
     if (f->side == SIDE_NONE) return;
     if (!enabled || !WinActive()) { f->engaged = FALSE; f->rest = 0; return; }
     BOOL first = !f->engaged;
@@ -484,20 +335,16 @@ static void ParseReport(PHIDP_PREPARSED_DATA pre, const HIDP_VALUE_CAPS *vc, USH
     qsort(links, nl, sizeof links[0], CompareUsh);
     HidP_GetUsageValue(HidP_Input, 0x0D, 0, 0x54, &count, pre, rep, len);
 
-    USAGE pressed[8]; ULONG np = 8;
-    BOOL click = HidP_GetUsages(HidP_Input, 0x09, 0, pressed, &np, pre, rep, len) == HIDP_STATUS_SUCCESS && np > 0;
-
     for (int i = 0; i < nl; i++) {
         if (count && (ULONG)i >= count) break;
         ULONG id, x, y; USAGE on[16]; ULONG non = 16; BOOL tip = FALSE;
         if (HidP_GetUsageValue(HidP_Input, 0x0D, links[i], 0x51, &id, pre, rep, len) != HIDP_STATUS_SUCCESS) continue;
         if (HidP_GetUsages(HidP_Input, 0x0D, links[i], on, &non, pre, rep, len) == HIDP_STATUS_SUCCESS)
             for (ULONG u = 0; u < non; u++) if (on[u] == 0x42) tip = TRUE;
-        if (!tip) { Finger *f = count ? FindFinger((int)id) : NULL; if (f) Release(f); continue; }
+        if (!tip) { Finger *f = count ? FindFinger((int)id) : NULL; if (f) f->used = FALSE; continue; }
         if (HidP_GetUsageValue(HidP_Input, 0x01, links[i], 0x30, &x, pre, rep, len) != HIDP_STATUS_SUCCESS) continue;
         if (HidP_GetUsageValue(HidP_Input, 0x01, links[i], 0x31, &y, pre, rep, len) != HIDP_STATUS_SUCCESS) continue;
         Touch((int)id, (float)x / maxX, (float)y / maxY);
-        if (click) { Finger *f = FindFinger((int)id); if (f) f->tap = FALSE; }
     }
 }
 
@@ -573,18 +420,6 @@ static void Paint(HDC dc) {
     SelectObject(mem, font); SetBkMode(mem, TRANSPARENT);
     TextOutW(mem, S(4), S(4), L"Volume", 6);
     SetTextAlign(mem, TA_RIGHT); TextOutW(mem, w - S(4), S(4), L"Licht", 5);
-    SetTextAlign(mem, TA_LEFT);
-    if (padMode != PAD_OFF || editMode) {
-        HBRUSH dark = CreateSolidBrush(RGB(170, 170, 170)), hi = CreateSolidBrush(RGB(30, 144, 255));
-        for (int i = 0; i < zoneCount; i++) {
-            RECT z = { (int)(zones[i].x * w), (int)(zones[i].y * h),
-                       (int)((zones[i].x + zones[i].w) * w), (int)((zones[i].y + zones[i].h) * h) };
-            FrameRect(mem, &z, editMode && i == selected ? hi : dark);
-            DrawTextW(mem, zones[i].label, -1, &z, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
-            if (editMode) { RECT grip = { z.right - S(8), z.bottom - S(8), z.right, z.bottom }; FillRect(mem, &grip, hi); }
-        }
-        DeleteObject(dark); DeleteObject(hi);
-    }
     SelectObject(mem, GetStockObject(NULL_PEN));
     for (int i = 0; i < MAX_FINGERS; i++) {
         if (!fingers[i].used) continue;
@@ -613,7 +448,6 @@ static void SaveSettings(void) {
     swprintf(t, 16, L"%d", stripPct); WritePrivateProfileStringW(L"ControlPad", L"strook", t, iniPath);
     swprintf(t, 16, L"%d", speedPct); WritePrivateProfileStringW(L"ControlPad", L"gevoeligheid", t, iniPath);
     WritePrivateProfileStringW(L"ControlPad", L"absoluut", absoluteMode ? L"1" : L"0", iniPath);
-    swprintf(t, 16, L"%d", padMode); WritePrivateProfileStringW(L"ControlPad", L"numpad", t, iniPath);
 }
 
 static LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
@@ -648,10 +482,6 @@ static LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         if (lp) { AddLog(t); if (v >= 0) ShowBrightnessFlyout(); }
         return 0;
     }
-    case WM_LBUTTONDOWN: EditZones(1, GET_X_LPARAM(lp), GET_Y_LPARAM(lp)); return 0;
-    case WM_LBUTTONUP:   EditZones(2, GET_X_LPARAM(lp), GET_Y_LPARAM(lp)); return 0;
-    case WM_MOUSEMOVE:   if (dragMode) EditZones(0, GET_X_LPARAM(lp), GET_Y_LPARAM(lp)); return 0;
-    case WM_RBUTTONDOWN: EditZones(3, GET_X_LPARAM(lp), GET_Y_LPARAM(lp)); return 0;
     case WM_HSCROLL: {
         HWND s = (HWND)lp; int v = (int)SendMessageW(s, TBM_GETPOS, 0, 0);
         if (s == hVol) { SetVolume(v); UpdateVolumeControls(); }
@@ -668,26 +498,6 @@ static LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             absoluteMode = LOWORD(wp) == ID_ABS;
             UpdateLabels();
             SaveSettings();
-        }
-        else if (LOWORD(wp) == ID_PADMODE && HIWORD(wp) == CBN_SELCHANGE) {
-            padMode = (int)SendMessageW(hPadMode, CB_GETCURSEL, 0, 0);
-            SaveSettings(); InvalidateRect(h, &padRect, FALSE);
-        }
-        else if (LOWORD(wp) == ID_EDIT) {
-            editMode = Button_GetCheck(hEdit) == BST_CHECKED;
-            selected = -1; InvalidateRect(h, &padRect, FALSE);
-        }
-        else if (LOWORD(wp) == ID_LABEL && (HIWORD(wp) == CBN_SELCHANGE || HIWORD(wp) == CBN_EDITCHANGE) && selected >= 0) {
-            if (HIWORD(wp) == CBN_SELCHANGE)
-                SendMessageW(hLabel, CB_GETLBTEXT, SendMessageW(hLabel, CB_GETCURSEL, 0, 0), (LPARAM)zones[selected].label);
-            else GetWindowTextW(hLabel, zones[selected].label, 24);
-            SaveZones(); InvalidateRect(h, &padRect, FALSE);
-        }
-        else if (LOWORD(wp) == ID_GRID || LOWORD(wp) == ID_CLEAR) {
-            if (MessageBoxW(h, L"Huidige zones vervangen?", L"ControlPad", MB_YESNO | MB_ICONQUESTION) == IDYES) {
-                if (LOWORD(wp) == ID_GRID) DefaultGrid(); else { zoneCount = 0; selected = -1; }
-                SaveZones(); InvalidateRect(h, &padRect, FALSE);
-            }
         }
         else if (LOWORD(wp) == ID_OPEN) Open();
         else if (LOWORD(wp) == ID_QUIT) DestroyWindow(h);
@@ -739,9 +549,6 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmd, int show) {
     speedPct = GetPrivateProfileIntW(L"ControlPad", L"gevoeligheid", 100, iniPath);
     stripPct = stripPct < 5 ? 5 : stripPct > 30 ? 30 : stripPct;
     absoluteMode = GetPrivateProfileIntW(L"ControlPad", L"absoluut", 0, iniPath) != 0;
-    padMode = GetPrivateProfileIntW(L"ControlPad", L"numpad", PAD_WIN, iniPath);
-    if (padMode < PAD_OFF || padMode > PAD_ALWAYS) padMode = PAD_WIN;
-    LoadZones();
     speedPct = speedPct < 25 ? 25 : speedPct > 300 ? 300 : speedPct;
 
     HDC screen = GetDC(NULL);
@@ -768,27 +575,15 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmd, int show) {
     CheckRadioButton(hwnd, ID_REL, ID_ABS, absoluteMode ? ID_ABS : ID_REL);
     Button_SetCheck(hEnabled, BST_CHECKED);
     SetRect(&padRect, S(12), S(62), S(452), S(282));
-    hPadMode = Make(L"COMBOBOX", L"", CBS_DROPDOWNLIST | WS_VSCROLL, 12, 290, 160, 120, ID_PADMODE);
-    SendMessageW(hPadMode, CB_ADDSTRING, 0, (LPARAM)L"Numpad uit");
-    SendMessageW(hPadMode, CB_ADDSTRING, 0, (LPARAM)L"Numpad met Windows");
-    SendMessageW(hPadMode, CB_ADDSTRING, 0, (LPARAM)L"Numpad altijd");
-    SendMessageW(hPadMode, CB_SETCURSEL, padMode, 0);
-    hEdit = Make(L"BUTTON", L"Zones bewerken", BS_AUTOCHECKBOX, 185, 290, 130, 24, ID_EDIT);
-    hLabel = Make(L"COMBOBOX", L"", CBS_DROPDOWN | WS_VSCROLL, 322, 290, 130, 220, ID_LABEL);
-    static const WCHAR *choices[] = { L"0", L"1", L"2", L"3", L"4", L"5", L"6", L"7", L"8", L"9", L"+", L"-", L"*", L"/",
-        L".", L",", L"Enter", L"Backspace", L"Tab", L"Space", L"Left", L"Right", L"Up", L"Down", L"Delete", L"Escape" };
-    for (size_t i = 0; i < sizeof choices / sizeof choices[0]; i++) SendMessageW(hLabel, CB_ADDSTRING, 0, (LPARAM)choices[i]);
-    Make(L"BUTTON", L"Standaard numpad", 0, 185, 318, 130, 24, ID_GRID);
-    Make(L"BUTTON", L"Zones wissen", 0, 322, 318, 130, 24, ID_CLEAR);
-    hVolText = Make(L"STATIC", L"Volume:", 0, 12, 348, 440, 18, 0);
-    hVol = Slider(366, ID_VOL, 0, 100, 0);
-    hBriText = Make(L"STATIC", L"Helderheid: ...", 0, 12, 398, 440, 18, 0);
-    hBri = Slider(416, ID_BRI, 0, 100, 0);
-    hWidthText = Make(L"STATIC", L"", 0, 12, 448, 440, 18, 0);
-    hWidth = Slider(466, ID_WIDTH, 5, 30, stripPct);
-    hSpeedText = Make(L"STATIC", L"", 0, 12, 498, 440, 18, 0);
-    hSpeed = Slider(516, ID_SPEED, 25, 300, speedPct);
-    hLog = Make(L"LISTBOX", L"", WS_BORDER | WS_VSCROLL | LBS_NOINTEGRALHEIGHT, 12, 552, 440, 100, 0);
+    hVolText = Make(L"STATIC", L"Volume:", 0, 12, 292, 440, 18, 0);
+    hVol = Slider(310, ID_VOL, 0, 100, 0);
+    hBriText = Make(L"STATIC", L"Helderheid: ...", 0, 12, 344, 440, 18, 0);
+    hBri = Slider(362, ID_BRI, 0, 100, 0);
+    hWidthText = Make(L"STATIC", L"", 0, 12, 396, 440, 18, 0);
+    hWidth = Slider(414, ID_WIDTH, 5, 30, stripPct);
+    hSpeedText = Make(L"STATIC", L"", 0, 12, 448, 440, 18, 0);
+    hSpeed = Slider(466, ID_SPEED, 25, 300, speedPct);
+    hLog = Make(L"LISTBOX", L"", WS_BORDER | WS_VSCROLL | LBS_NOINTEGRALHEIGHT, 12, 504, 440, 148, 0);
     UpdateLabels();
 
     InitializeCriticalSection(&brightLock);
